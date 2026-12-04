@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Storage } from "../storage/storage";
-import type { LLM } from "./llm";
+import type { LLM, UsageSink } from "./llm";
+import { emptyLedger, recordUsage, type UsageLedger, type UsagePurpose } from "./usage";
 import {
   CHECK_SYSTEM,
   CURRICULUM_SYSTEM,
@@ -74,6 +75,15 @@ export class NexEd {
     return run;
   }
 
+  /** A usage sink that adds each call's tokens and cost to the course's usage.json. */
+  private meter(learnerId: string, courseId: string, purpose: UsagePurpose): UsageSink {
+    return (u) =>
+      this.withLock(`${learnerId}/${courseId}/usage`, async () => {
+        const ledger = (await this.storage.getDoc<UsageLedger>(learnerId, courseId, "usage")) ?? emptyLedger();
+        await this.storage.saveDoc(learnerId, courseId, "usage", recordUsage(ledger, purpose, u));
+      }).catch((e) => console.error("[nexed] failed to record usage", e));
+  }
+
   constructor(
     private readonly storage: Storage,
     private readonly llm: LLM,
@@ -96,7 +106,7 @@ export class NexEd {
     const course: Course = { id: shortId(), learnerId, request, status: withPlacement ? "placement" : "planning", createdAt: now, updatedAt: now };
     await this.storage.saveCourse(course);
     if (withPlacement) {
-      const quiz = await this.llm.structured({ system: PLACEMENT_SYSTEM, user: placementUser(request), schema: PlacementQuizSchema, effort: "medium" });
+      const quiz = await this.llm.structured({ system: PLACEMENT_SYSTEM, user: placementUser(request), schema: PlacementQuizSchema, effort: "medium", onUsage: this.meter(learnerId, course.id, "placement") });
       await this.storage.savePlacement(learnerId, course.id, { quiz });
     }
     return course;
@@ -131,6 +141,7 @@ export class NexEd {
       user: curriculumUser(course.request, placement?.results),
       schema: CurriculumSchema,
       effort: "high",
+      onUsage: this.meter(learnerId, courseId, "curriculum"),
     });
     const { repairs } = repairCurriculum(curriculum);
     if (repairs.length) console.warn(`[nexed] repaired curriculum for ${courseId}:`, repairs);
@@ -172,6 +183,7 @@ export class NexEd {
             next: nextUnit(curriculum, progress)?.id ?? null,
             reviews: dueReviews(curriculum, progress).map((r) => ({ unitId: r.unit.id, objectiveIds: r.objectiveIds })),
             stats: courseStats(curriculum, progress),
+            usage: (await this.storage.getDoc<UsageLedger>(learnerId, courseId, "usage")) ?? emptyLedger(),
             learning: learningStats(curriculum, progress, await this.storage.listSessions(learnerId, courseId), course.request.hoursPerWeek),
           }
         : null;
@@ -219,7 +231,7 @@ export class NexEd {
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const unit = findUnit(curriculum, unitId);
     if (!unit) throw new NotFoundError("Unit not found");
-    const check = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium" });
+    const check = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium", onUsage: this.meter(learnerId, courseId, "check") });
     await this.storage.saveDoc(learnerId, courseId, `checks/${unitId}`, check);
     // Answer keys stay on the server.
     return { unit: { id: unit.id, title: unit.title }, questions: check.questions.map(({ correctIndex: _c, objectiveId: _o, ...q }) => q) };
@@ -256,6 +268,7 @@ Score ${Math.round(result.score * 100)}%: ${result.passed ? "passed, unit skippe
         user: reviseUser(course.request, curriculum, progressSummary(curriculum, progress), feedback),
         schema: CurriculumSchema,
         effort: "high",
+        onUsage: this.meter(learnerId, courseId, "revision"),
       });
       const { repairs } = repairCurriculum(revised);
       if (repairs.length) console.warn(`[nexed] repaired revised curriculum for ${courseId}:`, repairs);
@@ -342,7 +355,7 @@ ${revised.strategy}`);
     this.activeReplies.add(key);
     let reply = "";
     try {
-      for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged })) {
+      for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged, onUsage: this.meter(learnerId, courseId, "tutor") })) {
         reply += chunk;
         yield chunk;
       }
@@ -375,12 +388,12 @@ ${revised.strategy}`);
       return { session, review: null };
     }
 
-    const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session), schema: SessionReviewSchema, effort: "medium" });
+    const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session), schema: SessionReviewSchema, effort: "medium", onUsage: this.meter(learnerId, courseId, "review") });
     const updated = applyReview(progress, curriculum, unit.id, review, sessionMinutes(session));
     await this.storage.saveProgress(learnerId, courseId, updated);
 
     const profile = await this.storage.getProfile(learnerId, courseId);
-    const newProfile = await this.llm.text({ system: PROFILE_SYSTEM, user: profileUser(profile, review.summary, review.strengths, review.misconceptions) });
+    const newProfile = await this.llm.text({ system: PROFILE_SYSTEM, user: profileUser(profile, review.summary, review.strengths, review.misconceptions), onUsage: this.meter(learnerId, courseId, "profile") });
     if (newProfile.trim()) await this.storage.saveProfile(learnerId, courseId, newProfile.trim() + "\n");
 
     await this.storage.appendJournal(

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
+import type { UsageTotals } from "@/src/engine/usage";
 import type { Course, Curriculum, PlacementResult, Progress, Session, Unit } from "@/src/engine/types";
 
 type Question = { id: string; concept: string; level: string; prompt: string; options: string[] };
@@ -18,6 +19,7 @@ type Overview = {
     next: string | null;
     reviews: { unitId: string; objectiveIds: string[] }[];
     stats: { unitsDone: number; unitsTotal: number; objectivesHeld: number; objectivesTotal: number; remainingMinutes: number; percent: number };
+    usage: { totals: UsageTotals; byPurpose: Record<string, UsageTotals> };
     learning: { streak: number; minutesThisWeek: number; weeklyGoalMinutes: number; sessionsCompleted: number; modules: { id: string; title: string; mastery: number }[] };
   } | null;
   profile: string;
@@ -129,6 +131,12 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
         </div>
         <div className="stat"><div className="value">{plan.learning.sessionsCompleted}</div><div className="label">sessions completed</div></div>
         <div className="stat"><div className="value">{plan.reviews.length}</div><div className="label">reviews due</div></div>
+        <div className="stat" title="Estimated at list prices from the tokens each AI call used">
+          <div className="value">{usd(plan.usage.totals.costUsd)}</div>
+          <div className="label">
+            AI cost so far{progress.totalMinutes >= 30 ? ` · ${usd(plan.usage.totals.costUsd / (progress.totalMinutes / 60))}/study hour` : ""}
+          </div>
+        </div>
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -209,6 +217,20 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
         ))}
       </div>
 
+      {plan.usage.totals.calls > 0 && (
+        <details className="card small">
+          <summary><strong>AI usage breakdown</strong> <span className="muted">{plan.usage.totals.calls} calls · {usd(plan.usage.totals.costUsd)}</span></summary>
+          <table className="usage">
+            <thead><tr><th>Purpose</th><th>Calls</th><th>Input</th><th>Cached</th><th>Output</th><th>Cost</th></tr></thead>
+            <tbody>
+              {Object.entries(plan.usage.byPurpose).map(([k, t]) => (
+                <tr key={k}><td>{k}</td><td>{t.calls}</td><td>{tokens(t.inputTokens + t.cacheWriteTokens)}</td><td>{tokens(t.cacheReadTokens)}</td><td>{tokens(t.outputTokens)}</td><td>{usd(t.costUsd)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      )}
+
       <h2>What NexEd remembers about you</h2>
       <div className="card small">
         <ReactMarkdown>{data.profile || "_Nothing yet. This fills in after your first session._"}</ReactMarkdown>
@@ -259,3 +281,6 @@ function RevisePlan({ courseId }: { courseId: string }) {
     </form>
   );
 }
+
+const usd = (n: number) => (n < 0.01 && n > 0 ? "<$0.01" : `$${n.toFixed(2)}`);
+const tokens = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));

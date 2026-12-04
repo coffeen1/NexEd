@@ -227,3 +227,34 @@ test("session minutes cap idle gaps; stats compute streak and weekly time", asyn
   assert.equal(stats.modules[0].mastery, 18, "one of four objectives at 0.7 from placement");
   assert.equal(learningStats(curriculum, initialProgress(curriculum), sessions, 2, new Date("2026-03-11T08:00:00Z")).streak, 2, "streak alive before today's study");
 });
+
+test("usage is priced and summed per purpose", async () => {
+  const { costOf, recordUsage, emptyLedger, priceFor } = await import("../src/engine/usage");
+  const u = { model: "claude-opus-5-5", inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 1_000_000, cacheWriteTokens: 0 };
+  assert.equal(Number(costOf(u).toFixed(4)), 4 + 2 + 0.2);
+  assert.equal(priceFor("claude-unknown"), null);
+  let l = recordUsage(emptyLedger(), "tutor", u);
+  l = recordUsage(l, "review", { ...u, model: "claude-unknown" });
+  assert.equal(l.totals.calls, 2);
+  assert.equal(l.byPurpose.tutor?.calls, 1);
+  assert.equal(Number(l.totals.costUsd.toFixed(4)), 6.2, "unknown model counted in tokens only");
+});
+
+test("every model call in the learning loop is metered into usage.json", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, true);
+    await nexed.submitPlacement("local", course.id, []);
+    await nexed.buildCurriculum("local", course.id);
+    const s = await nexed.startSession("local", course.id, "m1u1", "learn");
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, null)) void _;
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, "hi")) void _;
+    await nexed.endSession("local", course.id, s.id);
+    const usage = (await nexed.overview("local", course.id)).plan!.usage;
+    assert.deepEqual(Object.fromEntries(Object.entries(usage.byPurpose).map(([k, v]) => [k, v!.calls])), { placement: 1, curriculum: 1, tutor: 2, review: 1, profile: 1 });
+    assert.equal(Number(usage.totals.costUsd.toFixed(3)), 0.048);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

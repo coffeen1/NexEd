@@ -82,3 +82,7 @@ pre.memory { white-space: pre-wrap; font: 0.875rem/1.5 ui-monospace, monospace; 
 .stat .label { font-size: 0.8rem; color: var(--muted); }
 .module-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 40px; gap: 10px; align-items: center; padding: 5px 0; font-size: 0.9rem; }
 .module-row span:last-child { text-align: right; color: var(--muted); }
+table.usage { width: 100%; border-collapse: collapse; margin-top: 10px; }
+table.usage th, table.usage td { text-align: right; padding: 4px 6px; border-top: 1px solid var(--border); }
+table.usage th:first-child, table.usage td:first-child { text-align: left; }
+details.card { overflow-x: auto; }

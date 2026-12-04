@@ -1,9 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import type { z } from "zod";
+import type { Usage } from "./usage";
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type ChatMessage = { role: "user" | "assistant"; content: string };
+/** Called once per model request with the tokens it used. */
+export type UsageSink = (usage: Usage) => void | Promise<void>;
+
+type Common = { effort?: Effort; onUsage?: UsageSink };
 
 /**
  * Model port. The engine only talks to this interface, so a hosted service can
@@ -12,14 +17,31 @@ export type ChatMessage = { role: "user" | "assistant"; content: string };
  */
 export interface LLM {
   /** One call that returns JSON validated against `schema`. */
-  structured<S extends z.ZodType>(args: { system: string; user: string; schema: S; effort?: Effort }): Promise<z.infer<S>>;
+  structured<S extends z.ZodType>(args: { system: string; user: string; schema: S } & Common): Promise<z.infer<S>>;
   /** Plain text completion. */
-  text(args: { system: string; user: string; effort?: Effort }): Promise<string>;
+  text(args: { system: string; user: string } & Common): Promise<string>;
   /** Streamed tutor reply. Yields text chunks. */
-  stream(args: { system: string; messages: ChatMessage[]; effort?: Effort }): AsyncIterable<string>;
+  stream(args: { system: string; messages: ChatMessage[] } & Common): AsyncIterable<string>;
 }
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+
+type ApiUsage = {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+};
+
+function toUsage(model: string, u: ApiUsage): Usage {
+  return {
+    model,
+    inputTokens: u.input_tokens ?? 0,
+    outputTokens: u.output_tokens ?? 0,
+    cacheReadTokens: u.cache_read_input_tokens ?? 0,
+    cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+  };
+}
 
 export class AnthropicLLM implements LLM {
   private client: Anthropic;
@@ -36,7 +58,7 @@ export class AnthropicLLM implements LLM {
     return { model: this.model, betas: [FALLBACK_BETA], fallbacks: "default" as const };
   }
 
-  async structured<S extends z.ZodType>({ system, user, schema, effort = "high" }: { system: string; user: string; schema: S; effort?: Effort }) {
+  async structured<S extends z.ZodType>({ system, user, schema, effort = "high", onUsage }: { system: string; user: string; schema: S } & Common) {
     // Streaming avoids HTTP timeouts on large outputs such as a full curriculum.
     const stream = this.client.beta.messages.stream({
       ...this.common(),
@@ -46,13 +68,14 @@ export class AnthropicLLM implements LLM {
       output_config: { effort, format: betaZodOutputFormat(schema) },
     });
     const msg = await stream.finalMessage();
+    await onUsage?.(toUsage(msg.model, msg.usage));
     if (msg.stop_reason === "refusal") throw new Error("The model declined this request. Try rephrasing the topic.");
     if (msg.stop_reason === "max_tokens") throw new Error("The response was too long and got cut off. Try a narrower topic.");
     if (msg.parsed_output == null) throw new Error("The model returned output that did not match the expected format.");
     return msg.parsed_output as z.infer<S>;
   }
 
-  async text({ system, user, effort = "low" }: { system: string; user: string; effort?: Effort }) {
+  async text({ system, user, effort = "low", onUsage }: { system: string; user: string } & Common) {
     const msg = await this.client.beta.messages.create({
       ...this.common(),
       max_tokens: 4000,
@@ -60,11 +83,12 @@ export class AnthropicLLM implements LLM {
       messages: [{ role: "user", content: user }],
       output_config: { effort },
     });
+    await onUsage?.(toUsage(msg.model, msg.usage));
     if (msg.stop_reason === "refusal") throw new Error("The model declined this request.");
     return msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
   }
 
-  async *stream({ system, messages, effort = "medium" }: { system: string; messages: ChatMessage[]; effort?: Effort }) {
+  async *stream({ system, messages, effort = "medium", onUsage }: { system: string; messages: ChatMessage[] } & Common) {
     const stream = this.client.beta.messages.stream({
       ...this.common(),
       max_tokens: 16000,
@@ -78,6 +102,7 @@ export class AnthropicLLM implements LLM {
       if (event.type === "content_block_delta" && event.delta.type === "text_delta") yield event.delta.text;
     }
     const final = await stream.finalMessage();
+    await onUsage?.(toUsage(final.model, final.usage));
     if (final.stop_reason === "refusal") yield "\n\n_(The tutor couldn't continue with that message. Try rephrasing.)_";
   }
 }
