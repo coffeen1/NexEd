@@ -8,37 +8,46 @@ import type { ObjectiveProgress } from "./types";
  *  - recall:   how likely they are to *retrieve* it right now, which decays
  *              with time since the last successful practice.
  *
- * Recall follows the power forgetting curve used by FSRS (the open-source
- * scheduler behind modern Anki), parameterised by a per-objective memory
- * "stability" S (days until recall falls to 90%) and "difficulty" D (1..10).
- * Reviews are scheduled for when predicted recall drops to the target
- * retention, which is where retrieval practice gives the most benefit per
- * minute (the spacing effect + desirable difficulty).
+ * Recall follows FSRS-6, the open-source scheduler behind modern Anki and the
+ * best-scoring model on the open srs-benchmark (~10k users, 350M reviews).
+ * Each objective has a memory "stability" S (days until recall falls to 90%)
+ * and a "difficulty" D (1..10). Reviews are scheduled for when predicted recall
+ * drops to the target retention, where retrieval practice gives the most
+ * benefit per minute (spacing effect + desirable difficulty).
  *
- * Constants are close to FSRS-4.5 defaults, simplified to a 4-grade scale
- * derived from tutoring evidence instead of self-rated flashcards.
+ * Weights are the published FSRS-6 defaults. They can be fitted per learner
+ * from the learning event log (events.ts) once enough reviews exist; every
+ * function takes an optional weight vector for that.
+ * Source: github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const DECAY = -0.5;
-const FACTOR = 19 / 81; // makes recall(S) = 0.9 exactly
 /** Target probability of recall at review time. */
 export const TARGET_RETENTION = 0.9;
 const MAX_INTERVAL_DAYS = 365;
 
+/** FSRS-6 default parameters w0..w20. */
+export const FSRS6_DEFAULT_WEIGHTS = [
+  0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, 1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014, 1.8729,
+  0.5425, 0.0912, 0.0658, 0.1542,
+] as const;
+export type FsrsWeights = readonly number[];
+
 /** 1 = forgot / wrong, 2 = got it with real help, 3 = correct, 4 = fluent and transferred. */
 export type Grade = 1 | 2 | 3 | 4;
 
-const INITIAL_STABILITY: Record<Grade, number> = { 1: 0.49, 2: 1.4, 3: 3.7, 4: 13.8 };
+const decayOf = (w: FsrsWeights) => w[20];
+const factorOf = (w: FsrsWeights) => Math.pow(0.9, -1 / decayOf(w)) - 1;
 
-export function recallProbability(stabilityDays: number, elapsedDays: number): number {
+/** FSRS-6 power forgetting curve: R(t) = (1 + f·t/S)^-decay, with R(S) = 0.9 exactly. */
+export function recallProbability(stabilityDays: number, elapsedDays: number, w: FsrsWeights = FSRS6_DEFAULT_WEIGHTS): number {
   if (stabilityDays <= 0) return 0;
-  return Math.pow(1 + (FACTOR * Math.max(0, elapsedDays)) / stabilityDays, DECAY);
+  return Math.pow(1 + (factorOf(w) * Math.max(0, elapsedDays)) / stabilityDays, -decayOf(w));
 }
 
 /** Days until recall falls to `retention`. */
-export function intervalFor(stabilityDays: number, retention = TARGET_RETENTION): number {
-  return (stabilityDays / FACTOR) * (Math.pow(retention, 1 / DECAY) - 1);
+export function intervalFor(stabilityDays: number, retention = TARGET_RETENTION, w: FsrsWeights = FSRS6_DEFAULT_WEIGHTS): number {
+  return (stabilityDays / factorOf(w)) * (Math.pow(retention, -1 / decayOf(w)) - 1);
 }
 
 /** Map a calibrated assessment to a grade. */
@@ -50,6 +59,7 @@ export function gradeFrom(mastery: number, transfer = false): Grade {
 }
 
 const clampD = (d: number) => Math.min(10, Math.max(1, d));
+const initialDifficulty = (g: Grade, w: FsrsWeights) => w[4] - Math.exp(w[5] * (g - 1)) + 1;
 
 /** Older progress files only had intervalDays; treat that as the stability estimate. */
 export function stabilityOf(p: ObjectiveProgress): number {
@@ -63,6 +73,39 @@ export function currentRecall(p: ObjectiveProgress | undefined, now = new Date()
   return recallProbability(stabilityOf(p), elapsed);
 }
 
+/** FSRS-6 memory-state transition for one review. Pure; exported for tests and fitting. */
+export function nextMemoryState(
+  prev: { stability: number; difficulty: number } | null,
+  grade: Grade,
+  elapsedDays: number,
+  w: FsrsWeights = FSRS6_DEFAULT_WEIGHTS,
+): { stability: number; difficulty: number } {
+  if (!prev) return { stability: w[grade - 1], difficulty: clampD(initialDifficulty(grade, w)) };
+  const { stability: S, difficulty: D } = prev;
+  // Difficulty: linear damping toward 10, then mean reversion toward D0(Easy).
+  const damped = D - w[6] * (grade - 3) * ((10 - D) / 9);
+  const difficulty = clampD(w[7] * initialDifficulty(4, w) + (1 - w[7]) * damped);
+  let stability: number;
+  if (elapsedDays < 1) {
+    // Same-day review: short-term stability change.
+    const sinc = Math.exp(w[17] * (grade - 3 + w[18])) * Math.pow(S, -w[19]);
+    stability = S * (grade >= 3 ? Math.max(1, sinc) : sinc);
+  } else {
+    const R = recallProbability(S, elapsedDays, w);
+    if (grade === 1) {
+      const lapse = w[11] * Math.pow(difficulty, -w[12]) * (Math.pow(S + 1, w[13]) - 1) * Math.exp(w[14] * (1 - R));
+      stability = Math.min(S, lapse);
+    } else {
+      // Successful retrieval grows stability; more when it was harder (lower R)
+      // and the material easier for this learner.
+      const hard = grade === 2 ? w[15] : 1;
+      const easy = grade === 4 ? w[16] : 1;
+      stability = S * (1 + Math.exp(w[8]) * (11 - difficulty) * Math.pow(S, -w[9]) * (Math.exp(w[10] * (1 - R)) - 1) * hard * easy);
+    }
+  }
+  return { stability: Math.max(0.1, stability), difficulty };
+}
+
 /**
  * Update memory state after an assessment and schedule the next review.
  * `transfer` = the learner applied the idea unaided to a case they hadn't seen.
@@ -70,45 +113,54 @@ export function currentRecall(p: ObjectiveProgress | undefined, now = new Date()
 export function updateMemory(prev: ObjectiveProgress, mastery: number, now = new Date(), transfer = false): ObjectiveProgress {
   const m = Math.max(0, Math.min(1, mastery));
   const grade = gradeFrom(m, transfer);
-  const first = !prev.lastReviewed;
-  let stability: number;
-  let difficulty: number;
-  let lapses = prev.lapses ?? 0;
-
-  if (first) {
-    stability = INITIAL_STABILITY[grade];
-    difficulty = clampD(5 - (grade - 3));
-  } else {
-    const S = stabilityOf(prev);
-    const D = prev.difficulty ?? 5;
-    const elapsed = Math.max(0, (now.getTime() - new Date(prev.lastReviewed!).getTime()) / DAY_MS);
-    const R = recallProbability(S, elapsed);
-    // Difficulty moves with performance and mean-reverts toward the default.
-    difficulty = clampD(0.9 * (D - 0.8 * (grade - 3)) + 0.1 * 5);
-    if (grade === 1) {
-      lapses += 1;
-      stability = Math.min(S, 1.9 * Math.pow(difficulty, -0.11) * (Math.pow(S + 1, 0.3) - 1) * Math.exp(2.1 * (1 - R)));
-    } else {
-      // Successful retrieval grows stability; more so when it was harder
-      // (lower R at review time) and the material is easier.
-      const bonus = grade === 2 ? 0.3 : grade === 4 ? 1.6 : 1;
-      const growth = Math.exp(1.5) * (11 - difficulty) * Math.pow(S, -0.15) * (Math.exp(1.0 * (1 - R)) - 1) * bonus;
-      stability = S * (1 + Math.max(growth, grade === 2 ? 0.05 : 0.2));
-    }
-  }
-  stability = Math.max(0.1, stability);
+  const elapsed = prev.lastReviewed ? Math.max(0, (now.getTime() - new Date(prev.lastReviewed).getTime()) / DAY_MS) : 0;
+  const state = nextMemoryState(prev.lastReviewed ? { stability: stabilityOf(prev), difficulty: prev.difficulty ?? 5 } : null, grade, elapsed);
+  const lapses = (prev.lapses ?? 0) + (prev.lastReviewed && grade === 1 ? 1 : 0);
   // Not learned (yet): relearn tomorrow regardless of stability.
-  const intervalDays = m <= 0 || grade === 1 ? 1 : Math.min(MAX_INTERVAL_DAYS, Math.max(1, intervalFor(stability)));
+  const intervalDays = m <= 0 || grade === 1 ? 1 : Math.min(MAX_INTERVAL_DAYS, Math.max(1, intervalFor(state.stability)));
   return {
     ...prev,
     mastery: m,
     lastReviewed: now.toISOString(),
     nextReview: m > 0 ? new Date(now.getTime() + intervalDays * DAY_MS).toISOString() : null,
     intervalDays: Math.round(intervalDays * 100) / 100,
-    stability: Math.round(stability * 1000) / 1000,
-    difficulty: Math.round(difficulty * 1000) / 1000,
+    stability: Math.round(state.stability * 1000) / 1000,
+    difficulty: Math.round(state.difficulty * 1000) / 1000,
     reps: (prev.reps ?? 0) + 1,
     lapses,
+  };
+}
+
+/**
+ * Implicit review credit (after Math Academy's "fractional implicit
+ * repetition"): successfully using an advanced objective also exercises the
+ * prerequisite it builds on. Gives a partial "correct" review, scaled by
+ * `weight` (0..1), without changing mastery. FSRS growth already shrinks when
+ * recall is still high, so early credit is naturally discounted.
+ */
+export function implicitCredit(prev: ObjectiveProgress, weight: number, now = new Date()): ObjectiveProgress {
+  if (!prev.lastReviewed || prev.mastery <= 0) return prev;
+  const S = stabilityOf(prev);
+  const elapsed = Math.max(0, (now.getTime() - new Date(prev.lastReviewed).getTime()) / DAY_MS);
+  if (elapsed < 1) return prev;
+  const full = nextMemoryState({ stability: S, difficulty: prev.difficulty ?? 5 }, 3, elapsed);
+  const w = Math.max(0, Math.min(1, weight));
+  // Blend the stability gain, then re-anchor at the recall the learner has now,
+  // so the credit never pretends the objective was fully reviewed.
+  const target = S + w * (full.stability - S);
+  const R = recallProbability(S, elapsed);
+  // Find the elapsed time t' at which `target` gives the same current recall R,
+  // and move lastReviewed so that (now - lastReviewed) = t'.
+  const f = factorOf(FSRS6_DEFAULT_WEIGHTS);
+  const tPrime = (target / f) * (Math.pow(R, -1 / decayOf(FSRS6_DEFAULT_WEIGHTS)) - 1);
+  const lastReviewed = new Date(now.getTime() - tPrime * DAY_MS);
+  const nextReview = new Date(lastReviewed.getTime() + Math.min(MAX_INTERVAL_DAYS, intervalFor(target)) * DAY_MS);
+  return {
+    ...prev,
+    stability: Math.round(target * 1000) / 1000,
+    lastReviewed: lastReviewed.toISOString(),
+    nextReview: nextReview.toISOString(),
+    intervalDays: Math.round(intervalFor(target) * 100) / 100,
   };
 }
 

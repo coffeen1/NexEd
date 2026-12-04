@@ -21,9 +21,34 @@ import {
   tutorContext,
 } from "./prompts";
 import { demonstratedObjectives } from "./markers";
+import { attemptsOf, predictionQuality, wheelSpinning, type EventLog, type LearningEvent } from "./events";
+import {
+  LESSON_PLAN_SYSTEM,
+  LessonPlanSchema,
+  VERIFY_SYSTEM,
+  VerificationSchema,
+  applyVerification,
+  lessonPlanBrief,
+  lessonPlanUser,
+  verifyUser,
+  type LessonPlan,
+} from "./lesson-plan";
+import {
+  applyRewards,
+  chooseStrategy,
+  emptyStrategyState,
+  evidenceSummary,
+  recordChoice,
+  strategyBrief,
+  strategySignals,
+  type Affect,
+  type StrategyState,
+} from "./strategy";
+import { currentRecall } from "./memory-model";
 import { repairCurriculum } from "./validate";
 import {
   allUnits,
+  applyImplicitCredit,
   applyPractice,
   applyReview,
   applyTestOut,
@@ -56,6 +81,8 @@ import {
   type PlacementAnswer,
   type Session,
   type SessionKind,
+  type SessionReview,
+  type Progress,
 } from "./types";
 
 export class NotFoundError extends Error {}
@@ -240,7 +267,30 @@ export class NexEd {
       const due = dueReviews(curriculum, progress).find((d) => d.unit.id === unitId);
       if (due) objectiveIds = due.objectiveIds;
     }
-    const warmupObjectiveIds = kind === "learn" && unit ? pickWarmup(curriculum, progress, unit) : [];
+    const course = await this.mustCourse(learnerId, courseId);
+    const log = (await this.storage.getDoc<EventLog>(learnerId, courseId, "events")) ?? [];
+    const spinning = wheelSpinning(log, objectiveIds);
+    // Wheel-spinning on this unit: retrieve more of the foundations underneath it.
+    const warmupObjectiveIds = kind === "learn" && unit ? pickWarmup(curriculum, progress, unit, new Date(), spinning.length ? 3 : 2) : [];
+    const strategyState = (await this.storage.getDoc<StrategyState>(learnerId, courseId, "strategy")) ?? emptyStrategyState();
+    const masteries = objectiveIds.map((id) => progress.objectives[id]?.mastery ?? 0).filter((m) => m > 0);
+    const strategy =
+      kind === "project"
+        ? undefined
+        : chooseStrategy(
+            strategyState,
+            strategySignals({
+              log,
+              objectiveIds,
+              meanMastery: masteries.length ? masteries.reduce((a, b) => a + b, 0) / masteries.length : null,
+              selfReported: course.request.currentLevel,
+              wheelSpinning: spinning,
+              lastAffect: strategyState.lastAffect ?? null,
+            }),
+          );
+    // The answer key is prepared before the first tutor turn. Practice reuses
+    // existing plans only, so starting a mixed session stays fast.
+    if (unit && (kind === "learn" || kind === "review")) await this.ensureLessonPlan(learnerId, courseId, course.request, unit);
     const session: Session = {
       id: shortId(),
       courseId,
@@ -248,6 +298,7 @@ export class NexEd {
       kind,
       objectiveIds,
       ...(warmupObjectiveIds.length ? { warmupObjectiveIds } : {}),
+      ...(strategy ? { strategy } : {}),
       turns: [],
       startedAt: new Date().toISOString(),
       endedAt: null,
@@ -258,6 +309,50 @@ export class NexEd {
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
     return session;
+  }
+
+  /**
+   * Generate and independently check the hidden lesson plan for a unit, once.
+   * Failures never block learning: the tutor falls back to working without a key.
+   */
+  async ensureLessonPlan(learnerId: string, courseId: string, request: CourseRequest, unit: Unit): Promise<LessonPlan | null> {
+    const name = `lesson-plans/${unit.id}`;
+    const existing = await this.storage.getDoc<LessonPlan>(learnerId, courseId, name);
+    const wanted = unit.objectives.map((o) => o.id);
+    if (existing && wanted.every((id) => existing.objectives.some((o) => o.id === id))) return existing;
+    try {
+      const draft = await this.llm.structured({
+        system: LESSON_PLAN_SYSTEM,
+        user: lessonPlanUser(request, unit, wanted),
+        schema: LessonPlanSchema,
+        effort: "medium",
+        onUsage: await this.meter(learnerId, courseId, "lesson-plan"),
+      });
+      draft.objectives = draft.objectives.filter((o) => wanted.includes(o.id));
+      let plan: LessonPlan = { ...draft, verified: false };
+      try {
+        const check = await this.llm.structured({ system: VERIFY_SYSTEM, user: verifyUser(plan), schema: VerificationSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "lesson-plan") });
+        const { plan: checked, corrected, dropped } = applyVerification(plan, check);
+        if (corrected || dropped) console.warn(`[nexed] lesson plan ${unit.id}: ${corrected} corrected, ${dropped} dropped by verification`);
+        plan = checked;
+      } catch (e) {
+        console.error(`[nexed] lesson plan ${unit.id} not verified`, e);
+      }
+      plan.createdAt = new Date().toISOString();
+      await this.storage.saveDoc(learnerId, courseId, name, plan);
+      return plan;
+    } catch (e) {
+      console.error(`[nexed] could not prepare lesson plan for ${unit.id}`, e);
+      return existing;
+    }
+  }
+
+  /** What the learner model and strategy policy know, for the memory page and debugging. */
+  async learnerModel(learnerId: string, courseId: string) {
+    await this.mustCourse(learnerId, courseId);
+    const log = (await this.storage.getDoc<EventLog>(learnerId, courseId, "events")) ?? [];
+    const state = (await this.storage.getDoc<StrategyState>(learnerId, courseId, "strategy")) ?? emptyStrategyState();
+    return { events: log.length, whatWorks: evidenceSummary(state), pendingRewards: state.pending.length, rewards: state.rewards, prediction: predictionQuality(log) };
   }
 
   /** Archive or restore a course. Archiving only hides it; the memory folder is kept. */
@@ -279,6 +374,7 @@ export class NexEd {
       profile: await this.storage.getProfile(learnerId, courseId),
       journal: await this.storage.getJournal(learnerId, courseId),
       curriculum: curriculumToMarkdown(curriculum),
+      teaching: teachingMarkdown(await this.learnerModel(learnerId, courseId)),
     };
   }
 
@@ -377,6 +473,18 @@ ${revised.strategy}`);
     return finalized;
   }
 
+  /** The hidden lesson-plan text for a session's objectives, from every unit plan that exists. */
+  private async lessonPlanFor(learnerId: string, courseId: string, curriculum: Curriculum, session: Session): Promise<string | null> {
+    if (session.kind === "project") return null;
+    const unitIds = [...new Set(allUnits(curriculum).filter((u) => u.objectives.some((o) => session.objectiveIds.includes(o.id))).map((u) => u.id))];
+    const parts: string[] = [];
+    for (const id of unitIds) {
+      const plan = await this.storage.getDoc<LessonPlan>(learnerId, courseId, `lesson-plans/${id}`);
+      if (plan) parts.push(lessonPlanBrief(plan, session.objectiveIds));
+    }
+    return parts.filter(Boolean).join("\n\n") || null;
+  }
+
   async getSession(learnerId: string, courseId: string, sessionId: string) {
     const s = await this.storage.getSession(learnerId, courseId, sessionId);
     if (!s) throw new NotFoundError("Session not found");
@@ -411,6 +519,10 @@ ${revised.strategy}`);
       journalTail: journal.slice(-3000),
       warmup: objectiveTexts(curriculum, session.warmupObjectiveIds ?? []),
       project: session.kind === "project" ? curriculum.modules.find((m) => m.id === session.unitId)?.project : null,
+      lessonPlan: await this.lessonPlanFor(learnerId, courseId, curriculum, session),
+      strategy: session.strategy
+        ? strategyBrief(session.strategy, evidenceSummary((await this.storage.getDoc<StrategyState>(learnerId, courseId, "strategy")) ?? emptyStrategyState()))
+        : null,
     });
     // The first user message carries the course state; the conversation follows.
     const messages = [{ role: "user" as const, content: context }, ...session.turns.map((t) => ({ role: t.role, content: t.content }))];
@@ -459,11 +571,15 @@ ${revised.strategy}`);
 
     const warmup = objectiveTexts(curriculum, session.warmupObjectiveIds ?? []);
     const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session, warmup), schema: SessionReviewSchema, effort: "high", onUsage: await this.meter(learnerId, courseId, "review") });
-    const updated =
+    const now = new Date();
+    const assessedIds = review.objectives.filter((o) => attemptsOf(o) > 0).map((o) => o.id);
+    let updated =
       session.kind === "practice" || session.kind === "project"
-        ? applyPractice(progress, session.objectiveIds, review, sessionMinutes(session))
-        : applyReview(progress, curriculum, unit.id, review, sessionMinutes(session), new Date(), warmup.map((w) => w.id));
+        ? applyPractice(progress, session.objectiveIds, review, sessionMinutes(session), now)
+        : applyReview(progress, curriculum, unit.id, review, sessionMinutes(session), now, warmup.map((w) => w.id));
+    if (session.kind === "learn" || session.kind === "review") updated = applyImplicitCredit(updated, curriculum, unit.id, review, assessedIds, now);
     await this.storage.saveProgress(learnerId, courseId, updated);
+    await this.recordLearning(learnerId, courseId, session, review, progress, updated, warmup.map((w) => w.id), now);
 
     const profile = await this.storage.getProfile(learnerId, courseId);
     const newProfile = await this.llm.text({ system: PROFILE_SYSTEM, user: profileUser(profile, review.summary, review.strengths, review.misconceptions), onUsage: await this.meter(learnerId, courseId, "profile") });
@@ -484,6 +600,9 @@ ${revised.strategy}`);
         review.calibration && !/not observed/i.test(review.calibration) ? `\nConfidence: ${review.calibration}` : "",
         review.misconceptions.length ? `\nOpen misconceptions: ${review.misconceptions.join("; ")}` : "",
         `\nNext: ${review.nextFocus}`,
+        session.strategy
+          ? `Teaching strategy: ${Object.entries(session.strategy.strategy).map(([k, v]) => `${k} ${v.replace(/_/g, " ")}`).join(", ")}${Object.values(session.strategy.source).includes("explore") ? " (trying a variation)" : ""}`
+          : "",
       ].join("\n"),
     );
     await this.storage.saveSession(learnerId, session);
@@ -492,6 +611,80 @@ ${revised.strategy}`);
     await this.storage.saveCourse({ ...course, status: allDone ? "completed" : "active", updatedAt: new Date().toISOString() });
     return { session, review };
   }
+
+  /**
+   * Append the session's attempt-level events and update the teaching-strategy
+   * policy: reward strategies whose objectives were just retrieved after a
+   * delay, then remember this session's strategy for the objectives it taught.
+   */
+  private async recordLearning(
+    learnerId: string,
+    courseId: string,
+    session: Session,
+    review: SessionReview,
+    before: Progress,
+    after: Progress,
+    warmupIds: string[],
+    now: Date,
+  ) {
+    const log = (await this.storage.getDoc<EventLog>(learnerId, courseId, "events")) ?? [];
+    const startedAt = new Date(session.startedAt);
+    const valid = new Set([...session.objectiveIds, ...warmupIds]);
+    const events: LearningEvent[] = review.objectives
+      .filter((o) => valid.has(o.id) && attemptsOf(o) > 0)
+      .map((o) => {
+        const prev = before.objectives[o.id];
+        return {
+          at: now.toISOString(),
+          sessionId: session.id,
+          sessionKind: session.kind,
+          unitId: session.unitId,
+          objectiveId: o.id,
+          role: warmupIds.includes(o.id) ? "warmup" : "core",
+          correctUnaided: Math.max(0, o.correctUnaided),
+          correctWithHelp: Math.max(0, o.correctWithHelp),
+          incorrect: Math.max(0, o.incorrect),
+          hintsUsed: Math.max(0, o.hintsUsed ?? 0),
+          confidentErrors: Math.max(0, o.confidentErrors ?? 0),
+          transfer: !!o.transfer,
+          graderConfidence: Math.max(0, Math.min(1, o.graderConfidence ?? 0.5)),
+          judged: o.mastery,
+          masteryBefore: prev?.mastery ?? 0,
+          masteryAfter: after.objectives[o.id]?.mastery ?? prev?.mastery ?? 0,
+          predictedRecall: prev?.lastReviewed ? Math.round(currentRecall(prev, startedAt) * 1000) / 1000 : null,
+          daysSinceLast: prev?.lastReviewed ? Math.round(((startedAt.getTime() - new Date(prev.lastReviewed).getTime()) / 86400000) * 100) / 100 : null,
+          ...(session.strategy ? { strategy: session.strategy } : {}),
+        };
+      });
+    if (events.length) await this.storage.saveDoc(learnerId, courseId, "events", [...log, ...events]);
+
+    let state = (await this.storage.getDoc<StrategyState>(learnerId, courseId, "strategy")) ?? emptyStrategyState();
+    // Any retrieval of earlier material is a delayed outcome for the strategy that taught it.
+    state = applyRewards(state, events, session.id, now);
+    // Objectives first taught or re-taught this session wait for their own delayed test.
+    if (session.strategy && session.kind === "learn") {
+      const taught = events.filter((e) => e.role === "core").map((e) => e.objectiveId);
+      state = recordChoice(state, session.id, session.strategy, taught, now);
+    }
+    await this.storage.saveDoc(learnerId, courseId, "strategy", { ...state, lastAffect: review.affect ?? null });
+  }
+}
+
+/** The "how NexEd teaches you" memory tab: what the strategy policy and learner model have learned. */
+function teachingMarkdown(m: { events: number; whatWorks: string[]; pendingRewards: number; rewards: number; prediction: ReturnType<typeof predictionQuality> }) {
+  const lines = [
+    "# How NexEd adapts to you",
+    "",
+    "Each session uses a teaching strategy picked for you: how new ideas are introduced (worked example, partly worked, or try it first), when hints start, how hard problems are, and who does the explaining. It starts from what research says works for someone at your level, occasionally tries a variation, and keeps what helps you *remember later without help*, which is measured the next time each idea comes back in a warm-up or review.",
+    "",
+    `- Learning events recorded: ${m.events}`,
+    `- Delayed recall checks so far: ${m.rewards} (${m.pendingRewards} sessions still waiting for theirs)`,
+  ];
+  if (m.whatWorks.length) lines.push("", "## What has worked for you", "", ...m.whatWorks.map((w) => `- ${w}`));
+  else lines.push("", "_Not enough evidence yet to say which strategies work best for you. It takes a few sessions plus their follow-up reviews._");
+  if (m.prediction && m.prediction.n >= 10)
+    lines.push("", "## How well NexEd predicts your recall", "", `Over ${m.prediction.n} checks: log loss ${m.prediction.logLoss} (lower is better), actual recall rate ${Math.round(m.prediction.baseRate * 100)}%.`);
+  return lines.join("\n");
 }
 
 /** The unit a session teaches; for practice, a mixed pseudo unit of the chosen objectives. */

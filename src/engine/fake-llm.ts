@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { ChatMessage, LLM, UsageSink } from "./llm";
 import { CHECK_SYSTEM, CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM, REVISE_SYSTEM } from "./prompts";
 import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./types";
+import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
 
 /**
  * Offline stand-in for the model. Used by tests and by `NEXED_FAKE_LLM=1` so
@@ -16,6 +17,8 @@ export class FakeLLM implements LLM {
     else if (system === REVIEW_SYSTEM) value = fakeReview(user);
     else if (system === CHECK_SYSTEM) value = fakeCheck(user);
     else if (system === REVISE_SYSTEM) value = fakeRevision();
+    else if (system === LESSON_PLAN_SYSTEM) value = fakeLessonPlan(user);
+    else if (system === VERIFY_SYSTEM) value = fakeVerification(user);
     else throw new Error("FakeLLM: unknown structured prompt");
     return schema.parse(value) as z.infer<S>;
   }
@@ -103,11 +106,31 @@ function fakeReview(user: string): SessionReview {
   const ids = [...user.matchAll(/\[(m\d+u\d+o\d+)\]/g)].map((m) => m[1]);
   return {
     summary: "Covered the unit's core idea with a worked example; the learner answered correctly.",
-    objectives: [...new Set(ids)].map((id) => ({ id, mastery: 0.85, correctUnaided: 2, correctWithHelp: 0, incorrect: 0, transfer: false, evidence: "Answered the worked example correctly." })),
+    objectives: [...new Set(ids)].map((id) => ({ id, mastery: 0.85, correctUnaided: 2, correctWithHelp: 0, incorrect: 0, hintsUsed: 0, confidentErrors: 0, transfer: false, graderConfidence: 0.8, evidence: "Answered the worked example correctly." })),
     unitComplete: true,
     calibration: "not observed",
+    affect: "engaged",
     strengths: ["Quick with arithmetic"],
     misconceptions: [],
     nextFocus: "Move on to the next unit.",
   };
+}
+
+function fakeLessonPlan(user: string): LessonPlan {
+  const ids = [...new Set([...user.matchAll(/\[(m\d+u\d+o\d+)\]/g)].map((m) => m[1]))];
+  const problem = (n: number) => ({ problem: `Rent $${n}k, expenses $${n / 4}k. NOI?`, steps: ["NOI = income - operating expenses", `${n} - ${n / 4} = ${(n * 3) / 4}`], answer: `$${(n * 3) / 4}k` });
+  return {
+    objectives: ids.map((id) => ({
+      id,
+      expectations: ["NOI is income minus operating expenses", "Debt service is not an operating expense"],
+      misconceptions: [{ belief: "Mortgage payments reduce NOI", diagnostic: "Two identical buildings, one with a loan: whose NOI is higher?", repair: "Same building, same NOI: financing is the owner's choice, not the property's" }],
+      workedExample: problem(120),
+      transferProblems: [problem(80), problem(200)],
+    })),
+  };
+}
+
+function fakeVerification(user: string): Verification {
+  const refs = [...user.matchAll(/<problem ref="([^"]+)">/g)].map((m) => m[1]);
+  return { problems: refs.map((ref) => ({ ref, independentAnswer: "same", keyIsCorrect: true, correctedSteps: [], correctedAnswer: "" })) };
 }

@@ -33,8 +33,8 @@ test("prerequisites gate units", () => {
   assert.equal(nextUnit(curriculum, p)?.id, "m1u4");
 });
 
-const ev = (id: string, mastery: number, correctUnaided: number, correctWithHelp = 0, incorrect = 0, transfer = false) => ({ id, mastery, correctUnaided, correctWithHelp, incorrect, transfer, evidence: "" });
-const review = (objectives: ReturnType<typeof ev>[], unitComplete = false) => ({ summary: "", objectives, unitComplete, calibration: "not observed", strengths: [], misconceptions: [], nextFocus: "" });
+const ev = (id: string, mastery: number, correctUnaided: number, correctWithHelp = 0, incorrect = 0, transfer = false) => ({ id, mastery, correctUnaided, correctWithHelp, incorrect, hintsUsed: correctWithHelp, confidentErrors: 0, transfer, graderConfidence: 0.9, evidence: "" });
+const review = (objectives: ReturnType<typeof ev>[], unitComplete = false) => ({ summary: "", objectives, unitComplete, calibration: "not observed", affect: "engaged" as const, strengths: [], misconceptions: [], nextFocus: "" });
 const DAY = 86400000;
 
 test("review completes unit on calibrated evidence and schedules spaced repetition", () => {
@@ -274,8 +274,8 @@ test("every model call in the learning loop is metered into usage.json", async (
     for await (const _ of nexed.tutorReply("local", course.id, s.id, "hi")) void _;
     await nexed.endSession("local", course.id, s.id);
     const usage = (await nexed.overview("local", course.id)).plan!.usage;
-    assert.deepEqual(Object.fromEntries(Object.entries(usage.byPurpose).map(([k, v]) => [k, v!.calls])), { placement: 1, curriculum: 1, tutor: 2, review: 1, profile: 1 });
-    assert.equal(Number(usage.totals.costUsd.toFixed(3)), 0.048);
+    assert.deepEqual(Object.fromEntries(Object.entries(usage.byPurpose).map(([k, v]) => [k, v!.calls])), { placement: 1, curriculum: 1, "lesson-plan": 2, tutor: 2, review: 1, profile: 1 });
+    assert.equal(Number(usage.totals.costUsd.toFixed(3)), 0.064);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

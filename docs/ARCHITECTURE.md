@@ -6,7 +6,10 @@ src/server.ts        composition root: picks the implementations below
 src/engine/          the learning loop (no IO except through ports)
   service.ts         create → placement → plan → session ⇄ tutor → review
   scheduler.ts       pure: next unit, prerequisites, warm-ups, practice, progress updates
-  memory-model.ts    pure: forgetting curve, scheduling, calibrated mastery
+  memory-model.ts    pure: FSRS-6 forgetting curve, scheduling, calibrated mastery, implicit credit
+  strategy.ts        pure: teaching-strategy policy (rules → exploration → Thompson sampling)
+  events.ts          pure: attempt-level learning event log, wheel-spinning, prediction quality
+  lesson-plan.ts     hidden, verified answer keys and dialogue plans per unit
   prompts.ts         every prompt
   llm.ts             LLM port + Anthropic implementation
 src/providers/       ProviderRouter: Anthropic API or the learner's ChatGPT plan
