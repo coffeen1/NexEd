@@ -1,0 +1,69 @@
+:root {
+  --bg: #f7f7f4;
+  --surface: #ffffff;
+  --text: #1b1d1f;
+  --muted: #62676d;
+  --border: #e3e3dd;
+  --accent: #2f5cf0;
+  --accent-soft: #e8eeff;
+  --good: #1f8a4c;
+  --warn: #b26a00;
+  --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111315;
+    --surface: #1a1d20;
+    --text: #e9eaeb;
+    --muted: #9aa0a6;
+    --border: #2a2e33;
+    --accent: #7c9bff;
+    --accent-soft: #1f2a4a;
+    --good: #4cc27f;
+    --warn: #e5a84b;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--accent); text-decoration: none; }
+h1 { font-size: 1.8rem; line-height: 1.2; margin: 0 0 0.5rem; }
+h2 { font-size: 1.25rem; margin: 1.5rem 0 0.5rem; }
+h3 { font-size: 1.05rem; margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+.topbar { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 5; }
+.brand { font-weight: 800; font-size: 1.25rem; color: var(--text); letter-spacing: -0.02em; }
+.brand span { color: var(--accent); }
+.container { max-width: 880px; margin: 0 auto; padding: 28px 16px 80px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px 20px; margin: 12px 0; }
+.grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.btn { display: inline-block; border: 0; background: var(--accent); color: #fff; padding: 10px 18px; border-radius: 999px; font: inherit; font-weight: 600; cursor: pointer; }
+.btn:disabled { opacity: 0.55; cursor: progress; }
+.btn-small { padding: 6px 14px; font-size: 0.9rem; }
+.btn-ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+label { display: block; font-weight: 600; margin: 14px 0 6px; }
+input, select, textarea { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; }
+textarea { resize: vertical; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; }
+.row > * { flex: 1 1 180px; }
+.error { color: #c0392b; margin: 10px 0; }
+.bar { height: 8px; background: var(--border); border-radius: 99px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); }
+.pill { display: inline-block; font-size: 0.75rem; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
+.pill.good { background: transparent; border: 1px solid var(--good); color: var(--good); }
+.pill.warn { background: transparent; border: 1px solid var(--warn); color: var(--warn); }
+.unit { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.unit:first-of-type { border-top: 0; }
+.option { display: block; width: 100%; text-align: left; padding: 10px 14px; margin: 6px 0; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.option.selected { border-color: var(--accent); background: var(--accent-soft); }
+.chat { display: flex; flex-direction: column; gap: 14px; margin-bottom: 140px; }
+.msg { padding: 12px 16px; border-radius: 14px; max-width: 100%; overflow-wrap: anywhere; }
+.msg.tutor { background: var(--surface); border: 1px solid var(--border); }
+.msg.learner { background: var(--accent-soft); align-self: flex-end; max-width: 85%; }
+.msg p:first-child { margin-top: 0; } .msg p:last-child { margin-bottom: 0; }
+.msg table { border-collapse: collapse; } .msg td, .msg th { border: 1px solid var(--border); padding: 4px 8px; }
+.composer { position: fixed; bottom: 0; left: 0; right: 0; background: var(--bg); border-top: 1px solid var(--border); padding: 12px 16px; }
+.composer form { max-width: 880px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+.spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+pre.memory { white-space: pre-wrap; font: 0.875rem/1.5 ui-monospace, monospace; margin: 0; }

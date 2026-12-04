@@ -1,0 +1,171 @@
+import type {
+  Curriculum,
+  ObjectiveProgress,
+  PlacementAnswer,
+  PlacementQuiz,
+  PlacementResult,
+  Progress,
+  SessionReview,
+  Unit,
+} from "./types";
+
+/**
+ * Pure scheduling logic: which unit comes next, when objectives are due for
+ * review, and how a session review updates the learner's memory. No IO here,
+ * so it is easy to test and reuse in any host (self-hosted or SaaS).
+ */
+
+/** Mastery at or above this is considered "held" (safe to build on). */
+export const HELD = 0.8;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function allUnits(curriculum: Curriculum): Unit[] {
+  return curriculum.modules.flatMap((m) => m.units);
+}
+
+export function findUnit(curriculum: Curriculum, unitId: string): Unit | undefined {
+  return allUnits(curriculum).find((u) => u.id === unitId);
+}
+
+export function gradePlacement(quiz: PlacementQuiz, answers: PlacementAnswer[]): PlacementResult[] {
+  const byId = new Map(answers.map((a) => [a.questionId, a.choice]));
+  return quiz.questions.map((q) => {
+    const choice = byId.get(q.id);
+    const outcome: PlacementResult["outcome"] =
+      choice === null || choice === undefined ? "unknown" : choice === q.correctIndex ? "correct" : "incorrect";
+    return { concept: q.concept, level: q.level, outcome };
+  });
+}
+
+export function initialProgress(curriculum: Curriculum, now = new Date()): Progress {
+  const progress: Progress = { units: {}, objectives: {}, totalMinutes: 0, updatedAt: now.toISOString() };
+  for (const unit of allUnits(curriculum)) {
+    progress.units[unit.id] = { status: unit.alreadyKnown ? "skipped" : "not_started", sessions: 0 };
+    for (const o of unit.objectives) {
+      progress.objectives[o.id] = {
+        // Placement-known material starts as "probably held" and gets a quick
+        // review soon, rather than being taught from scratch.
+        mastery: unit.alreadyKnown ? 0.7 : 0,
+        lastReviewed: null,
+        nextReview: unit.alreadyKnown ? now.toISOString() : null,
+        intervalDays: 1,
+      };
+    }
+  }
+  return progress;
+}
+
+function unitDone(progress: Progress, unitId: string): boolean {
+  const s = progress.units[unitId]?.status;
+  return s === "completed" || s === "skipped";
+}
+
+/** Units whose prerequisites are all done and which are not done themselves, in curriculum order. */
+export function availableUnits(curriculum: Curriculum, progress: Progress): Unit[] {
+  return allUnits(curriculum).filter(
+    (u) => !unitDone(progress, u.id) && u.prerequisites.every((p) => unitDone(progress, p) || !findUnit(curriculum, p)),
+  );
+}
+
+/**
+ * The next unit to learn. In-progress units come first (finish what you
+ * started), then core before important before optional, then curriculum order.
+ */
+export function nextUnit(curriculum: Curriculum, progress: Progress): Unit | undefined {
+  const rank = { core: 0, important: 1, optional: 2 } as const;
+  const order = new Map(allUnits(curriculum).map((u, i) => [u.id, i]));
+  return availableUnits(curriculum, progress).sort((a, b) => {
+    const ip = Number(progress.units[b.id]?.status === "in_progress") - Number(progress.units[a.id]?.status === "in_progress");
+    if (ip !== 0) return ip;
+    if (rank[a.priority] !== rank[b.priority]) return rank[a.priority] - rank[b.priority];
+    return order.get(a.id)! - order.get(b.id)!;
+  })[0];
+}
+
+/** Objectives that have been learned before and are now due for spaced review. */
+export function dueReviews(curriculum: Curriculum, progress: Progress, now = new Date()): { unit: Unit; objectiveIds: string[] }[] {
+  const out: { unit: Unit; objectiveIds: string[] }[] = [];
+  for (const unit of allUnits(curriculum)) {
+    const due = unit.objectives
+      .map((o) => o.id)
+      .filter((id) => {
+        const p = progress.objectives[id];
+        return p?.nextReview && new Date(p.nextReview).getTime() <= now.getTime();
+      });
+    if (due.length) out.push({ unit, objectiveIds: due });
+  }
+  return out;
+}
+
+/** Spaced-repetition update for one objective after it was assessed. */
+export function scheduleObjective(prev: ObjectiveProgress, mastery: number, now = new Date()): ObjectiveProgress {
+  const m = Math.max(0, Math.min(1, mastery));
+  // Held: grow the interval (1, 2.5, 6, 15 ... days). Shaky: review tomorrow.
+  const intervalDays = m >= HELD ? (prev.lastReviewed ? Math.min(prev.intervalDays * 2.5, 120) : 1) : 1;
+  return {
+    mastery: m,
+    lastReviewed: now.toISOString(),
+    nextReview: m > 0 ? new Date(now.getTime() + intervalDays * DAY_MS).toISOString() : null,
+    intervalDays,
+  };
+}
+
+/** Apply a finished session's review to progress. Returns a new object. */
+export function applyReview(
+  progress: Progress,
+  curriculum: Curriculum,
+  unitId: string,
+  review: SessionReview,
+  minutes: number,
+  now = new Date(),
+): Progress {
+  const next: Progress = structuredClone(progress);
+  const unit = findUnit(curriculum, unitId);
+  const valid = new Set(unit?.objectives.map((o) => o.id) ?? []);
+  for (const o of review.objectives) {
+    if (!valid.has(o.id)) continue; // ignore hallucinated ids
+    const prev = next.objectives[o.id] ?? { mastery: 0, lastReviewed: null, nextReview: null, intervalDays: 1 };
+    next.objectives[o.id] = scheduleObjective(prev, o.mastery, now);
+  }
+  const u = next.units[unitId] ?? { status: "not_started", sessions: 0 };
+  u.sessions += 1;
+  const allHeld = unit ? unit.objectives.every((o) => (next.objectives[o.id]?.mastery ?? 0) >= HELD) : false;
+  if (u.status !== "completed" && u.status !== "skipped") {
+    u.status = review.unitComplete || allHeld ? "completed" : "in_progress";
+  }
+  next.units[unitId] = u;
+  next.totalMinutes += Math.max(0, Math.round(minutes));
+  next.updatedAt = now.toISOString();
+  return next;
+}
+
+export function courseStats(curriculum: Curriculum, progress: Progress) {
+  const units = allUnits(curriculum);
+  const done = units.filter((u) => unitDone(progress, u.id)).length;
+  const objectives = Object.values(progress.objectives);
+  const held = objectives.filter((o) => o.mastery >= HELD).length;
+  const remainingMinutes = units.filter((u) => !unitDone(progress, u.id)).reduce((s, u) => s + u.estimatedMinutes, 0);
+  return {
+    unitsDone: done,
+    unitsTotal: units.length,
+    objectivesHeld: held,
+    objectivesTotal: objectives.length,
+    remainingMinutes,
+    percent: units.length ? Math.round((done / units.length) * 100) : 0,
+  };
+}
+
+export function curriculumToMarkdown(c: Curriculum): string {
+  const lines = [`# ${c.title}`, "", c.summary, "", `**Strategy:** ${c.strategy}`, ""];
+  for (const m of c.modules) {
+    lines.push(`## ${m.title}`, "", m.summary, "");
+    for (const u of m.units) {
+      const tags = [u.priority, `${u.estimatedMinutes} min`, u.alreadyKnown ? "already known" : null].filter(Boolean).join(" · ");
+      lines.push(`### ${u.id}: ${u.title} (${tags})`, "", u.summary, "");
+      if (u.prerequisites.length) lines.push(`Prerequisites: ${u.prerequisites.join(", ")}`, "");
+      for (const o of u.objectives) lines.push(`- [${o.id}] ${o.text}`);
+      lines.push("");
+    }
+  }
+  return lines.join("\n");
+}
