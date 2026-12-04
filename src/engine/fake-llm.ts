@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ChatMessage, LLM } from "./llm";
+import type { ChatMessage, LLM, UsageSink } from "./llm";
 import { CHECK_SYSTEM, CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM, REVISE_SYSTEM } from "./prompts";
 import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./types";
 
@@ -8,7 +8,8 @@ import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./type
  * the whole app can be clicked through without an API key.
  */
 export class FakeLLM implements LLM {
-  async structured<S extends z.ZodType>({ system, user, schema }: { system: string; user: string; schema: S }) {
+  async structured<S extends z.ZodType>({ system, user, schema, onUsage }: { system: string; user: string; schema: S; onUsage?: UsageSink }) {
+    await onUsage?.(FAKE_USAGE);
     let value: unknown;
     if (system === PLACEMENT_SYSTEM) value = fakeQuiz();
     else if (system === CURRICULUM_SYSTEM) value = fakeCurriculum();
@@ -19,12 +20,13 @@ export class FakeLLM implements LLM {
     return schema.parse(value) as z.infer<S>;
   }
 
-  async text({ system }: { system: string; user: string }) {
+  async text({ system, onUsage }: { system: string; user: string; onUsage?: UsageSink }) {
+    await onUsage?.(FAKE_USAGE);
     if (system === PROFILE_SYSTEM) return "- Learns well from worked numeric examples.\n- Moves quickly through definitions.";
     return "ok";
   }
 
-  async *stream({ messages }: { system: string; messages: ChatMessage[] }) {
+  async *stream({ messages, onUsage }: { system: string; messages: ChatMessage[]; onUsage?: UsageSink }) {
     const turn = messages.filter((m) => m.role === "assistant").length;
     const firstObjective = messages[0]?.content.match(/\[(m\d+u\d+o\d+)\]/)?.[1];
     const reply =
@@ -32,8 +34,12 @@ export class FakeLLM implements LLM {
         ? "Let's start. A property earns $120,000 a year in rent and costs $45,000 a year to operate. **What is its net operating income?**"
         : `Right: NOI is income minus operating expenses, so $75,000. Next, if similar properties sell at a 6% cap rate, what is this one worth?${firstObjective ? `\n\n[[done:${firstObjective}]]` : ""}`;
     for (const word of reply.split(/(?<= )/)) yield word;
+    await onUsage?.(FAKE_USAGE);
   }
 }
+
+/** 1,000 input + 200 output tokens on Opus 5.5 = $0.008 per call. */
+const FAKE_USAGE = { model: "claude-opus-5-5", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
 function fakeQuiz(): PlacementQuiz {
   return {

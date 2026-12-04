@@ -114,6 +114,8 @@ export type Course = {
   learnerId: string;
   request: CourseRequest;
   status: CourseStatus;
+  /** Hidden from the course list; nothing is deleted. */
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -122,7 +124,10 @@ export type Course = {
 
 export type ChatTurn = { role: "user" | "assistant"; content: string; at: string };
 
-export type SessionKind = "learn" | "review";
+export type SessionKind = "learn" | "review" | "practice";
+
+/** Practice sessions mix objectives from several units; they use this pseudo unit id. */
+export const PRACTICE_UNIT_ID = "practice";
 
 export type Session = {
   id: string;

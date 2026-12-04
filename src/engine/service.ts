@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Storage } from "../storage/storage";
-import type { LLM } from "./llm";
+import type { LLM, UsageSink } from "./llm";
+import { emptyLedger, recordUsage, type UsageLedger, type UsagePurpose } from "./usage";
 import {
   CHECK_SYSTEM,
   CURRICULUM_SYSTEM,
@@ -20,6 +21,8 @@ import {
 import { demonstratedObjectives } from "./markers";
 import { repairCurriculum } from "./validate";
 import {
+  allUnits,
+  applyPractice,
   applyReview,
   applyTestOut,
   courseStats,
@@ -32,6 +35,7 @@ import {
   learningStats,
   migrateProgress,
   nextUnit,
+  pickPractice,
   progressSummary,
   sessionMinutes,
 } from "./scheduler";
@@ -41,6 +45,9 @@ import {
   SessionReviewSchema,
   UnitCheckSchema,
   type UnitCheck,
+  type Curriculum,
+  type Unit,
+  PRACTICE_UNIT_ID,
   type Course,
   type CourseRequest,
   type PlacementAnswer,
@@ -74,6 +81,15 @@ export class NexEd {
     return run;
   }
 
+  /** A usage sink that adds each call's tokens and cost to the course's usage.json. */
+  private meter(learnerId: string, courseId: string, purpose: UsagePurpose): UsageSink {
+    return (u) =>
+      this.withLock(`${learnerId}/${courseId}/usage`, async () => {
+        const ledger = (await this.storage.getDoc<UsageLedger>(learnerId, courseId, "usage")) ?? emptyLedger();
+        await this.storage.saveDoc(learnerId, courseId, "usage", recordUsage(ledger, purpose, u));
+      }).catch((e) => console.error("[nexed] failed to record usage", e));
+  }
+
   constructor(
     private readonly storage: Storage,
     private readonly llm: LLM,
@@ -96,7 +112,7 @@ export class NexEd {
     const course: Course = { id: shortId(), learnerId, request, status: withPlacement ? "placement" : "planning", createdAt: now, updatedAt: now };
     await this.storage.saveCourse(course);
     if (withPlacement) {
-      const quiz = await this.llm.structured({ system: PLACEMENT_SYSTEM, user: placementUser(request), schema: PlacementQuizSchema, effort: "medium" });
+      const quiz = await this.llm.structured({ system: PLACEMENT_SYSTEM, user: placementUser(request), schema: PlacementQuizSchema, effort: "medium", onUsage: this.meter(learnerId, course.id, "placement") });
       await this.storage.savePlacement(learnerId, course.id, { quiz });
     }
     return course;
@@ -131,6 +147,7 @@ export class NexEd {
       user: curriculumUser(course.request, placement?.results),
       schema: CurriculumSchema,
       effort: "high",
+      onUsage: this.meter(learnerId, courseId, "curriculum"),
     });
     const { repairs } = repairCurriculum(curriculum);
     if (repairs.length) console.warn(`[nexed] repaired curriculum for ${courseId}:`, repairs);
@@ -151,7 +168,13 @@ export class NexEd {
       courses.map(async (course) => {
         const curriculum = await this.storage.getCurriculum(learnerId, course.id);
         const progress = await this.storage.getProgress(learnerId, course.id);
-        return { course, title: curriculum?.title ?? course.request.topic, stats: curriculum && progress ? courseStats(curriculum, progress) : null };
+        return {
+          course,
+          title: curriculum?.title ?? course.request.topic,
+          stats: curriculum && progress ? courseStats(curriculum, progress) : null,
+          reviewsDue: curriculum && progress ? dueReviews(curriculum, progress).length : 0,
+          nextUnit: curriculum && progress ? (nextUnit(curriculum, progress)?.title ?? null) : null,
+        };
       }),
     );
   }
@@ -170,8 +193,10 @@ export class NexEd {
       curriculum && progress
         ? {
             next: nextUnit(curriculum, progress)?.id ?? null,
+            practiceAvailable: pickPractice(curriculum, progress).length > 0,
             reviews: dueReviews(curriculum, progress).map((r) => ({ unitId: r.unit.id, objectiveIds: r.objectiveIds })),
             stats: courseStats(curriculum, progress),
+            usage: (await this.storage.getDoc<UsageLedger>(learnerId, courseId, "usage")) ?? emptyLedger(),
             learning: learningStats(curriculum, progress, await this.storage.listSessions(learnerId, courseId), course.request.hoursPerWeek),
           }
         : null;
@@ -182,23 +207,35 @@ export class NexEd {
   async startSession(learnerId: string, courseId: string, unitId: string, kind: SessionKind): Promise<Session> {
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = await this.storage.getProgress(learnerId, courseId);
-    const unit = findUnit(curriculum, unitId);
-    if (!unit || !progress) throw new NotFoundError("Unit not found");
+    if (kind === "practice") unitId = PRACTICE_UNIT_ID;
+    const unit = kind === "practice" ? null : findUnit(curriculum, unitId);
+    if ((kind !== "practice" && !unit) || !progress) throw new NotFoundError("Unit not found");
     // Resume an unfinished session on the same unit instead of starting over.
     const open = (await this.storage.listSessions(learnerId, courseId)).filter((s) => !s.endedAt && s.unitId === unitId && s.kind === kind).pop();
     if (open && Date.now() - lastActivity(open) < STALE_MS) return open;
-    let objectiveIds = unit.objectives.map((o) => o.id);
+    let objectiveIds = unit ? unit.objectives.map((o) => o.id) : pickPractice(curriculum, progress);
+    if (kind === "practice" && objectiveIds.length === 0) throw new NotFoundError("Finish at least one unit before practising.");
     if (kind === "review") {
       const due = dueReviews(curriculum, progress).find((d) => d.unit.id === unitId);
       if (due) objectiveIds = due.objectiveIds;
     }
     const session: Session = { id: shortId(), courseId, unitId, kind, objectiveIds, turns: [], startedAt: new Date().toISOString(), endedAt: null };
     await this.storage.saveSession(learnerId, session);
-    if (progress.units[unitId]?.status === "not_started") {
+    if (unit && progress.units[unitId]?.status === "not_started") {
       progress.units[unitId].status = "in_progress";
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
     return session;
+  }
+
+  /** Archive or restore a course. Archiving only hides it; the memory folder is kept. */
+  setArchived(learnerId: string, courseId: string, archived: boolean) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const course = await this.mustCourse(learnerId, courseId);
+      const updated = { ...course, archived, updatedAt: new Date().toISOString() };
+      await this.storage.saveCourse(updated);
+      return updated;
+    });
   }
 
   /** The human-readable memory folder files, for the "memory" page. */
@@ -219,7 +256,7 @@ export class NexEd {
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const unit = findUnit(curriculum, unitId);
     if (!unit) throw new NotFoundError("Unit not found");
-    const check = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium" });
+    const check = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium", onUsage: this.meter(learnerId, courseId, "check") });
     await this.storage.saveDoc(learnerId, courseId, `checks/${unitId}`, check);
     // Answer keys stay on the server.
     return { unit: { id: unit.id, title: unit.title }, questions: check.questions.map(({ correctIndex: _c, objectiveId: _o, ...q }) => q) };
@@ -256,6 +293,7 @@ Score ${Math.round(result.score * 100)}%: ${result.passed ? "passed, unit skippe
         user: reviseUser(course.request, curriculum, progressSummary(curriculum, progress), feedback),
         schema: CurriculumSchema,
         effort: "high",
+        onUsage: this.meter(learnerId, courseId, "revision"),
       });
       const { repairs } = repairCurriculum(revised);
       if (repairs.length) console.warn(`[nexed] repaired revised curriculum for ${courseId}:`, repairs);
@@ -277,7 +315,7 @@ ${revised.strategy}`);
   async sessionView(learnerId: string, courseId: string, sessionId: string) {
     const session = await this.getSession(learnerId, courseId, sessionId);
     const curriculum = await this.mustCurriculum(learnerId, courseId);
-    const unit = findUnit(curriculum, session.unitId);
+    const unit = sessionUnit(curriculum, session);
     if (!unit) throw new NotFoundError("Unit not found");
     return {
       session,
@@ -323,7 +361,7 @@ ${revised.strategy}`);
     const course = await this.mustCourse(learnerId, courseId);
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = (await this.storage.getProgress(learnerId, courseId))!;
-    const unit = findUnit(curriculum, session.unitId);
+    const unit = sessionUnit(curriculum, session);
     if (!unit) throw new NotFoundError("Unit not found");
     const profile = await this.storage.getProfile(learnerId, courseId);
     const journal = await this.storage.getJournal(learnerId, courseId);
@@ -342,7 +380,7 @@ ${revised.strategy}`);
     this.activeReplies.add(key);
     let reply = "";
     try {
-      for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged })) {
+      for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged, onUsage: this.meter(learnerId, courseId, "tutor") })) {
         reply += chunk;
         yield chunk;
       }
@@ -366,7 +404,8 @@ ${revised.strategy}`);
     if (session.endedAt) return { session, review: null };
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = (await this.storage.getProgress(learnerId, courseId))!;
-    const unit = findUnit(curriculum, session.unitId)!;
+    const unit = sessionUnit(curriculum, session);
+    if (!unit) throw new NotFoundError("Unit not found");
     session.endedAt = new Date().toISOString();
 
     const learnerSpoke = session.turns.some((t) => t.role === "user");
@@ -375,19 +414,22 @@ ${revised.strategy}`);
       return { session, review: null };
     }
 
-    const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session), schema: SessionReviewSchema, effort: "medium" });
-    const updated = applyReview(progress, curriculum, unit.id, review, sessionMinutes(session));
+    const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session), schema: SessionReviewSchema, effort: "medium", onUsage: this.meter(learnerId, courseId, "review") });
+    const updated =
+      session.kind === "practice"
+        ? applyPractice(progress, session.objectiveIds, review, sessionMinutes(session))
+        : applyReview(progress, curriculum, unit.id, review, sessionMinutes(session));
     await this.storage.saveProgress(learnerId, courseId, updated);
 
     const profile = await this.storage.getProfile(learnerId, courseId);
-    const newProfile = await this.llm.text({ system: PROFILE_SYSTEM, user: profileUser(profile, review.summary, review.strengths, review.misconceptions) });
+    const newProfile = await this.llm.text({ system: PROFILE_SYSTEM, user: profileUser(profile, review.summary, review.strengths, review.misconceptions), onUsage: this.meter(learnerId, courseId, "profile") });
     if (newProfile.trim()) await this.storage.saveProfile(learnerId, courseId, newProfile.trim() + "\n");
 
     await this.storage.appendJournal(
       learnerId,
       courseId,
       [
-        `## ${session.endedAt.slice(0, 10)} · ${session.kind === "review" ? "Review" : "Lesson"}: ${unit.title}`,
+        `## ${session.endedAt.slice(0, 10)} · ${{ review: "Review", practice: "Practice", learn: "Lesson" }[session.kind]}: ${unit.title}`,
         "",
         review.summary,
         "",
@@ -402,6 +444,22 @@ ${revised.strategy}`);
     await this.storage.saveCourse({ ...course, status: allDone ? "completed" : "active", updatedAt: new Date().toISOString() });
     return { session, review };
   }
+}
+
+/** The unit a session teaches; for practice, a mixed pseudo unit of the chosen objectives. */
+function sessionUnit(curriculum: Curriculum, session: Session): Unit | undefined {
+  if (session.kind !== "practice") return findUnit(curriculum, session.unitId);
+  const byId = new Map(allUnits(curriculum).flatMap((u) => u.objectives.map((o) => [o.id, { ...o, text: `${o.text} (from: ${u.title})` }] as const)));
+  return {
+    id: PRACTICE_UNIT_ID,
+    title: "Mixed practice",
+    summary: "Varied problems across units you have studied",
+    objectives: session.objectiveIds.map((id) => byId.get(id)).filter((o): o is NonNullable<typeof o> => !!o),
+    prerequisites: [],
+    estimatedMinutes: 30,
+    priority: "core",
+    alreadyKnown: false,
+  };
 }
 
 /** Sessions idle this long are considered abandoned. */
