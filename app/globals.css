@@ -32,6 +32,7 @@ h3 { font-size: 1.05rem; margin: 0; }
 .muted { color: var(--muted); }
 .small { font-size: 0.875rem; }
 .topbar { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--border); background: var(--surface); position: sticky; top: 0; z-index: 5; }
+.topbar nav { display: flex; gap: 8px; align-items: center; }
 .brand { font-weight: 800; font-size: 1.25rem; color: var(--text); letter-spacing: -0.02em; }
 .brand span { color: var(--accent); }
 .container { max-width: 880px; margin: 0 auto; padding: 28px 16px 80px; }

@@ -1,0 +1,200 @@
+import { z } from "zod";
+import type { ChatMessage, LLM, UsageSink } from "../engine/llm";
+import type { Usage } from "../engine/usage";
+import { ChatGPTAuthError, RESOURCE, refreshConnection } from "./chatgpt-auth";
+import type { ChatGPTConnection, SettingsStore } from "./settings";
+
+/**
+ * LLM port backed by the learner's own ChatGPT plan (Sign in with ChatGPT).
+ * Constraints of plan-usage tokens on the Responses API:
+ *  - `store: false` and `stream: true` are required; success is only the
+ *    `response.completed` event.
+ *  - No system-role messages and no sampling knobs, so the system prompt is
+ *    sent as a clearly labelled first user turn.
+ *  - Structured outputs are requested as plain JSON and validated with zod.
+ */
+
+export class ChatGPTUsageLimitError extends Error {}
+
+export type ChatGPTModel = { slug: string; displayName: string };
+
+/** Hands out a valid access token, refreshing and saving rotated tokens when needed. */
+export class ChatGPTTokens {
+  private refreshing: Promise<ChatGPTConnection> | null = null;
+  constructor(
+    private readonly store: SettingsStore,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  async connection(): Promise<ChatGPTConnection> {
+    const conn = (await this.store.get()).chatgpt;
+    if (!conn?.accessToken) throw new ChatGPTAuthError("ChatGPT isn't connected. Connect it in Settings.");
+    if (conn.expiresAt - Date.now() > 60_000) return conn;
+    // One refresh at a time: refresh tokens rotate, so a second parallel refresh would fail.
+    this.refreshing ??= (async () => {
+      try {
+        const next = await refreshConnection(conn, this.fetchImpl);
+        await this.store.update((s) => {
+          s.chatgpt = next;
+        });
+        return next;
+      } finally {
+        this.refreshing = null;
+      }
+    })();
+    return this.refreshing;
+  }
+}
+
+export async function listChatGPTModels(tokens: ChatGPTTokens, fetchImpl: typeof fetch = fetch): Promise<ChatGPTModel[]> {
+  const conn = await tokens.connection();
+  const res = await fetchImpl(`${RESOURCE}/models`, { headers: { Authorization: `Bearer ${conn.accessToken}` } });
+  if (res.status === 401) throw new ChatGPTAuthError("Your ChatGPT connection expired. Reconnect it in Settings.");
+  if (!res.ok) throw new Error(`Couldn't load your ChatGPT models (${res.status}).`);
+  const data = (await res.json()) as { models?: { slug: string; display_name?: string; visibility?: string }[] };
+  return (data.models ?? []).filter((m) => m.visibility === "list").map((m) => ({ slug: m.slug, displayName: m.display_name || m.slug }));
+}
+
+type InputItem = { role: "user" | "assistant"; content: string };
+
+/** System prompts aren't allowed, so the instructions travel as the first user turn. */
+export function toInput(system: string, messages: ChatMessage[]): InputItem[] {
+  const preamble = `Instructions for this conversation (follow them throughout):\n\n${system}`;
+  const [first, ...rest] = messages;
+  if (first?.role === "user") return [{ role: "user", content: `${preamble}\n\n---\n\n${first.content}` }, ...rest];
+  return [{ role: "user", content: preamble }, ...messages];
+}
+
+type SseEvent = { type: string; delta?: string; response?: { usage?: ResponsesUsage; error?: { code?: string; message?: string }; model?: string }; error?: { code?: string; message?: string }; code?: string; message?: string };
+type ResponsesUsage = { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } };
+
+/** Parse a server-sent event stream into JSON events. */
+export async function* parseSse(body: ReadableStream<Uint8Array>): AsyncGenerator<SseEvent> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    buf += decoder.decode(value, { stream: !done });
+    let idx: number;
+    while ((idx = buf.search(/\r?\n\r?\n/)) !== -1) {
+      const raw = buf.slice(0, idx);
+      buf = buf.slice(idx).replace(/^\r?\n\r?\n/, "");
+      const data = raw
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("data:"))
+        .map((l) => l.slice(5).trimStart())
+        .join("\n");
+      if (!data || data === "[DONE]") continue;
+      try {
+        yield JSON.parse(data) as SseEvent;
+      } catch {
+        // Ignore keep-alives and malformed lines.
+      }
+    }
+    if (done) return;
+  }
+}
+
+function failure(code: string | undefined, message: string | undefined): Error {
+  if (code === "subscription_sharing_usage_limit_exceeded")
+    return new ChatGPTUsageLimitError("You've reached your ChatGPT plan's usage limit for now. Try again later, or switch to an Anthropic API key in Settings.");
+  if (code === "subscription_sharing_usage_unavailable")
+    return new ChatGPTUsageLimitError("ChatGPT plan usage isn't available for your account right now. Check that you're on Plus or Pro, or switch providers in Settings.");
+  return new Error(`ChatGPT returned an error${message ? `: ${message}` : code ? ` (${code})` : ""}.`);
+}
+
+export class ChatGPTLLM implements LLM {
+  constructor(
+    private readonly tokens: ChatGPTTokens,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  private async *run(input: InputItem[], onUsage?: UsageSink): AsyncGenerator<string> {
+    const conn = await this.tokens.connection();
+    if (!conn.model) throw new Error("Pick a ChatGPT model in Settings first.");
+    const res = await this.fetchImpl(`${RESOURCE}/responses`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${conn.accessToken}`, "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ model: conn.model, input, store: false, stream: true }),
+    });
+    if (res.status === 401) throw new ChatGPTAuthError("Your ChatGPT connection expired. Reconnect it in Settings.");
+    if (!res.ok || !res.body) {
+      const err = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+      throw failure(err.error?.code, err.error?.message ?? `status ${res.status}`);
+    }
+    let completed = false;
+    for await (const ev of parseSse(res.body)) {
+      if (ev.type === "response.output_text.delta" && ev.delta) yield ev.delta;
+      else if (ev.type === "response.completed") {
+        completed = true;
+        const u = ev.response?.usage ?? {};
+        const cached = u.input_tokens_details?.cached_tokens ?? 0;
+        const usage: Usage = {
+          // Plan usage isn't billed per token, so it is tracked under a model with no list price ($0).
+          model: `chatgpt:${ev.response?.model ?? conn.model}`,
+          inputTokens: Math.max(0, (u.input_tokens ?? 0) - cached),
+          outputTokens: u.output_tokens ?? 0,
+          cacheReadTokens: cached,
+          cacheWriteTokens: 0,
+        };
+        await onUsage?.(usage);
+      } else if (ev.type === "response.failed" || ev.type === "response.incomplete") {
+        const e = ev.response?.error;
+        throw failure(e?.code, e?.message ?? (ev.type === "response.incomplete" ? "the response was cut off" : undefined));
+      } else if (ev.type === "error") {
+        throw failure(ev.error?.code ?? ev.code, ev.error?.message ?? ev.message);
+      }
+    }
+    if (!completed) throw new Error("ChatGPT stopped before finishing its answer. Please try again.");
+  }
+
+  private async collect(input: InputItem[], onUsage?: UsageSink): Promise<string> {
+    let out = "";
+    for await (const chunk of this.run(input, onUsage)) out += chunk;
+    return out;
+  }
+
+  async structured<S extends z.ZodType>({ system, user, schema, onUsage }: { system: string; user: string; schema: S; onUsage?: UsageSink }): Promise<z.infer<S>> {
+    const jsonSchema = JSON.stringify(z.toJSONSchema(schema));
+    const ask = `${user}\n\nReply with a single JSON object and nothing else (no prose, no code fences). It must match this JSON Schema:\n${jsonSchema}`;
+    let input = toInput(system, [{ role: "user", content: ask }]);
+    let lastError = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const raw = await this.collect(input, onUsage);
+      const parsed = schema.safeParse(extractJson(raw));
+      if (parsed.success) return parsed.data as z.infer<S>;
+      lastError = parsed.error.message;
+      input = [...input, { role: "assistant", content: raw }, { role: "user", content: `That didn't match the schema:\n${lastError}\nReply again with only the corrected JSON object.` }];
+    }
+    throw new Error("ChatGPT returned output that did not match the expected format. Please try again.");
+  }
+
+  async text({ system, user, onUsage }: { system: string; user: string; onUsage?: UsageSink }): Promise<string> {
+    return this.collect(toInput(system, [{ role: "user", content: user }]), onUsage);
+  }
+
+  async *stream({ system, messages, onUsage }: { system: string; messages: ChatMessage[]; onUsage?: UsageSink }): AsyncIterable<string> {
+    yield* this.run(toInput(system, messages), onUsage);
+  }
+}
+
+/** Pull the JSON object out of a reply, tolerating code fences or stray prose. */
+export function extractJson(raw: string): unknown {
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const text = (fenced ? fenced[1] : raw).trim();
+  try {
+    return JSON.parse(text);
+  } catch {
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(text.slice(start, end + 1));
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+}

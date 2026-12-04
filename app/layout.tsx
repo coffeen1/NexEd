@@ -16,6 +16,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             Nex<span>Ed</span>
           </Link>
           <nav>
+            <Link href="/settings" className="btn btn-small btn-ghost">
+              AI account
+            </Link>
             <Link href="/new" className="btn btn-small">
               New course
             </Link>
