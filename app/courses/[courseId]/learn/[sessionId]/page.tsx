@@ -110,7 +110,7 @@ export default function LearnPage() {
         )}
       </div>
       <h1 style={{ marginTop: 16 }}>{view?.unit.title ?? "Loading…"}</h1>
-      <p className="small muted">{session?.kind === "review" ? "Spaced review" : session?.kind === "practice" ? "Practice" : "Lesson"}{view ? ` · ${view.unit.summary}` : ""}</p>
+      <p className="small muted">{session?.kind === "review" ? "Spaced review" : session?.kind === "practice" ? "Practice" : session?.kind === "project" ? "Project" : "Lesson"}{view ? ` · ${view.unit.summary}` : ""}</p>
       {objectives.length > 0 && (
         <details className="card checklist" open>
           <summary>

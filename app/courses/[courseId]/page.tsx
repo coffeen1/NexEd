@@ -18,10 +18,11 @@ type Overview = {
   plan: {
     next: string | null;
     practiceAvailable: boolean;
+    projects: { moduleId: string; title: string; available: boolean }[];
     reviews: { unitId: string; objectiveIds: string[] }[];
     stats: { unitsDone: number; unitsTotal: number; objectivesHeld: number; objectivesTotal: number; remainingMinutes: number; percent: number };
     usage: { totals: UsageTotals; byPurpose: Record<string, UsageTotals> };
-    learning: { streak: number; minutesThisWeek: number; weeklyGoalMinutes: number; sessionsCompleted: number; modules: { id: string; title: string; mastery: number }[] };
+    learning: { streak: number; minutesThisWeek: number; weeklyGoalMinutes: number; sessionsCompleted: number; modules: { id: string; title: string; mastery: number; retention: number }[] };
   } | null;
   profile: string;
 };
@@ -98,7 +99,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
   const units = new Map(curriculum.modules.flatMap((m) => m.units).map((u) => [u.id, u]));
   const next = plan.next ? units.get(plan.next) : undefined;
 
-  async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice") {
+  async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice" | "project") {
     setBusy(unit.id + kind);
     try {
       const { session } = await api<{ session: Session }>(`/api/courses/${courseId}/sessions`, { unitId: unit.id, kind });
@@ -214,16 +215,35 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
               </div>
             );
           })}
+          {m.project && (() => {
+            const available = plan.projects.find((p) => p.moduleId === m.id)?.available ?? false;
+            return (
+              <div className="unit project">
+                <div>
+                  <div>🛠 Project: {m.project.title}</div>
+                  <div className="small muted">{m.project.brief}</div>
+                  <div className="small muted">Deliverable: {m.project.deliverable}</div>
+                </div>
+                <div className="unit-actions">
+                  <button className="btn btn-small btn-ghost" disabled={!!busy || !available} title={available ? "Apply this module on a realistic task, with expert feedback" : "Finish the module's core units first"} onClick={() => start({ id: m.id }, "project")}>
+                    {busy === m.id + "project" ? "Starting…" : available ? "Start project" : "Locked"}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       ))}
 
       <h2>Mastery by module</h2>
+      <p className="small muted">Bar: how well you understand it. “Recall today”: how much of it you’d likely remember right now. Reviews keep the two close.</p>
       <div className="card">
         {plan.learning.modules.map((m) => (
           <div key={m.id} className="module-row">
             <span>{m.title}</span>
             <div className="bar"><div style={{ width: `${m.mastery}%` }} /></div>
             <span>{m.mastery}%</span>
+            <span className="small muted" title="Predicted recall today">recall {m.retention}%</span>
           </div>
         ))}
       </div>

@@ -8,6 +8,8 @@ import { ChatGPTAuthError, isChatGPTSignInAllowed, type PendingSignIn } from "./
 import { ChatGPTLLM, ChatGPTTokens, ChatGPTUsageLimitError } from "./providers/chatgpt-llm";
 import { ProviderRouter } from "./providers/router";
 import { SettingsStore } from "./providers/settings";
+import { LocalIdentity, UnauthorizedError, type Identity } from "./platform/identity";
+import { QuotaExceededError } from "./platform/entitlements";
 
 /**
  * Composition root. Self-hosted: one local learner, file storage, your own key.
@@ -40,14 +42,18 @@ export function app(): NexEd {
   return g.__nexed;
 }
 
-/** Self-hosted mode has a single learner. Replace with the signed-in user's id when hosting. */
-export async function currentLearnerId(_req?: Request): Promise<string> {
-  return "local";
+/** Self-hosted mode has a single learner. A hosted build plugs its auth provider in here. */
+const identity: Identity = new LocalIdentity();
+
+export async function currentLearnerId(req?: Request): Promise<string> {
+  return identity.learnerId(req);
 }
 
 /** Turn any error into a JSON response with a message a learner can act on. */
 export function describeError(e: unknown): { status: number; message: string } {
   if (e instanceof NotFoundError) return { status: 404, message: e.message };
+  if (e instanceof UnauthorizedError) return { status: 401, message: e.message || "Please sign in." };
+  if (e instanceof QuotaExceededError) return { status: 402, message: e.message };
   if (e instanceof ConflictError) return { status: 409, message: e.message };
   if (e instanceof ChatGPTAuthError) return { status: 401, message: e.message };
   if (e instanceof ChatGPTUsageLimitError) return { status: 429, message: e.message };
