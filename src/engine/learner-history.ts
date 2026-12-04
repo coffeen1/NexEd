@@ -1,6 +1,6 @@
 import { allUnits } from "./scheduler";
 import { currentRecall } from "./memory-model";
-import type { EventLog } from "./events";
+import { recentBehaviour, type EventLog } from "./events";
 import type { Curriculum, Domain, Progress, Session } from "./types";
 
 /**
@@ -40,8 +40,20 @@ export function learnerHistory(curriculum: Curriculum, progress: Progress, log: 
     .slice(0, 6)
     .map((o) => `- [${o.id}] ${o.text} (mastery ${(progress.objectives[o.id]?.mastery ?? 0).toFixed(2)})`);
 
-  if (!lines.length && !shaky.length) return null;
+  // Difficulty band: field data put the best success rate for learning around
+  // 65-85% (Pelánek; Wilson et al. 2019 derive 85% for a simpler learner), and
+  // LLM tutors barely adapt difficulty unless told the learner's state.
+  const recent = recentBehaviour(log, 12);
+  const band =
+    recent.attempts >= 6 && recent.helpRate !== null
+      ? `Recent unaided success: ${Math.round((1 - recent.helpRate) * 100)}% of the last ${recent.attempts} attempts. Aim for roughly 70-85%: ${
+          1 - recent.helpRate > 0.9 ? "it is too easy now, so use harder, less familiar problems." : 1 - recent.helpRate < 0.6 ? "it is too hard now, so shrink the steps and re-teach before testing again." : "keep the current difficulty."
+        }`
+      : "";
+
+  if (!lines.length && !shaky.length && !band) return null;
   return [
+    band,
     lines.length ? `Past evidence on these objectives:\n${lines.join("\n")}` : "",
     shaky.length ? `Prerequisites not yet secure (check these first if the learner struggles):\n${shaky.join("\n")}` : "",
   ]

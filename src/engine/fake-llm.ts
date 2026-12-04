@@ -115,7 +115,7 @@ function fakeReview(user: string): SessionReview {
   const quotes = [...user.matchAll(/^LEARNER: (.+)$/gm)].map((m) => m[1].slice(0, 120)).slice(0, 2);
   return {
     summary: "Covered the unit's core idea with a worked example; the learner answered correctly.",
-    objectives: [...new Set(ids)].map((id) => ({ id, mastery: 0.85, correctUnaided: 2, correctWithHelp: 0, incorrect: 0, hintsUsed: 0, confidentErrors: 0, transfer: false, graderConfidence: 0.8, evidence: "Answered the worked example correctly.", unaidedQuotes: quotes })),
+    objectives: [...new Set(ids)].map((id) => ({ id, mastery: 0.85, correctUnaided: 2, correctWithHelp: 0, incorrect: 0, hintsUsed: 0, confidentErrors: 0, transfer: false, graderConfidence: 0.8, evidence: "Answered the worked example correctly.", firstAttempt: "unaided_correct" as const, unaidedQuotes: quotes })),
     unitComplete: true,
     calibration: "not observed",
     affect: "engaged",

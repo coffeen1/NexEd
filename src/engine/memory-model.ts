@@ -50,6 +50,18 @@ export function intervalFor(stabilityDays: number, retention = TARGET_RETENTION,
   return (stabilityDays / factorOf(w)) * (Math.pow(retention, -1 / decayOf(w)) - 1);
 }
 
+/**
+ * FSRS grade from the first attempt of a review session: needed help or got it
+ * wrong = Again (a lapse); unaided but with later errors = Hard; unaided =
+ * Good; unaided with clean transfer = Easy. Null when there was no attempt.
+ */
+export function recallGradeFrom(first: "unaided_correct" | "correct_with_help" | "incorrect" | "none" | undefined, laterErrors: boolean, transfer: boolean): Grade | null {
+  if (!first || first === "none") return null;
+  if (first !== "unaided_correct") return 1;
+  if (laterErrors) return 2;
+  return transfer ? 4 : 3;
+}
+
 /** Map a calibrated assessment to a grade. */
 export function gradeFrom(mastery: number, transfer = false): Grade {
   if (mastery >= 0.9 && transfer) return 4;
@@ -110,9 +122,15 @@ export function nextMemoryState(
  * Update memory state after an assessment and schedule the next review.
  * `transfer` = the learner applied the idea unaided to a case they hadn't seen.
  */
-export function updateMemory(prev: ObjectiveProgress, mastery: number, now = new Date(), transfer = false): ObjectiveProgress {
+export function updateMemory(prev: ObjectiveProgress, mastery: number, now = new Date(), transfer = false, recallGrade: Grade | null = null): ObjectiveProgress {
   const m = Math.max(0, Math.min(1, mastery));
-  const grade = gradeFrom(m, transfer);
+  // FSRS models one outcome per review: did the learner recall it on the first
+  // try? For a review of something already learned, use that outcome when the
+  // reviewer reports it; mastery is a cumulative belief, and feeding it back as
+  // the grade would make the memory model echo the mastery model. The very
+  // first assessment (initial learning) has no recall to grade, so its grade
+  // comes from how well it was learned.
+  const grade = prev.lastReviewed && recallGrade ? recallGrade : gradeFrom(m, transfer);
   const elapsed = prev.lastReviewed ? Math.max(0, (now.getTime() - new Date(prev.lastReviewed).getTime()) / DAY_MS) : 0;
   const state = nextMemoryState(prev.lastReviewed ? { stability: stabilityOf(prev), difficulty: prev.difficulty ?? 5 } : null, grade, elapsed);
   const lapses = (prev.lapses ?? 0) + (prev.lastReviewed && grade === 1 ? 1 : 0);

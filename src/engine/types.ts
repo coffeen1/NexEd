@@ -200,6 +200,11 @@ export const SessionReviewSchema = z.object({
       transfer: z.boolean().describe("True only if the learner applied it correctly and unaided to a new case they had not seen worked"),
       graderConfidence: z.number().describe("0 to 1: how confident you are in these counts, lower when the transcript is ambiguous"),
       evidence: z.string().describe("One sentence citing what the learner said or did"),
+      firstAttempt: z
+        .enum(["unaided_correct", "correct_with_help", "incorrect", "none"])
+        .describe(
+          "Outcome of the learner's FIRST attempt on this objective in this session, before any hint on it: unaided_correct, correct_with_help (needed a hint or cue), incorrect (wrong or 'I don't know'), or none (never attempted)",
+        ),
       unaidedQuotes: z
         .array(z.string())
         .describe(
