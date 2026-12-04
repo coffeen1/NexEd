@@ -137,3 +137,36 @@ test("a tutor stream that fails midway keeps the learner's message and partial r
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("progress markers are extracted, scoped and hidden", async () => {
+  const { demonstratedObjectives, stripMarkers } = await import("../src/engine/markers");
+  const turns = [
+    { role: "assistant", content: "Good.\n\n[[done:a1]]\n[[done:zz]]" },
+    { role: "user", content: "[[done:b1]]" },
+    { role: "assistant", content: "Nice [[done:a1]]" },
+  ];
+  assert.deepEqual(demonstratedObjectives(turns, ["a1", "b1"]), ["a1"]);
+  assert.equal(stripMarkers("Well done.\n\n[[done:a1]]"), "Well done.");
+  assert.equal(stripMarkers("Streaming [[do"), "Streaming");
+});
+
+test("unfinished sessions resume, and abandoned ones are saved automatically", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
+    await nexed.buildCurriculum("local", course.id);
+    const s = await nexed.startSession("local", course.id, "m1u1", "learn");
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, null)) void _;
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, "$75,000")) void _;
+    const view = await nexed.sessionView("local", course.id, s.id);
+    assert.deepEqual(view.demonstrated, ["m1u1o1"]);
+    assert.equal((await nexed.startSession("local", course.id, "m1u1", "learn")).id, s.id, "resumes open session");
+    assert.equal(await nexed.finalizeStaleSessions("local", course.id), 0, "recent session is left alone");
+    assert.equal(await nexed.finalizeStaleSessions("local", course.id, Date.now() + 3 * 60 * 60 * 1000), 1);
+    assert.ok((await nexed.getSession("local", course.id, s.id)).endedAt);
+    assert.equal((await nexed.overview("local", course.id)).progress?.units.m1u1.status, "completed");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -13,6 +13,7 @@ import {
   reviewUser,
   tutorContext,
 } from "./prompts";
+import { demonstratedObjectives } from "./markers";
 import { repairCurriculum } from "./validate";
 import { applyReview, courseStats, dueReviews, findUnit, gradePlacement, initialProgress, nextUnit } from "./scheduler";
 import {
@@ -161,6 +162,9 @@ export class NexEd {
     const progress = await this.storage.getProgress(learnerId, courseId);
     const unit = findUnit(curriculum, unitId);
     if (!unit || !progress) throw new NotFoundError("Unit not found");
+    // Resume an unfinished session on the same unit instead of starting over.
+    const open = (await this.storage.listSessions(learnerId, courseId)).filter((s) => !s.endedAt && s.unitId === unitId && s.kind === kind).pop();
+    if (open && Date.now() - lastActivity(open) < STALE_MS) return open;
     let objectiveIds = unit.objectives.map((o) => o.id);
     if (kind === "review") {
       const due = dueReviews(curriculum, progress).find((d) => d.unit.id === unitId);
@@ -173,6 +177,40 @@ export class NexEd {
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
     return session;
+  }
+
+  /** Session plus what the learning page needs to show: the unit, its objectives and live checklist. */
+  async sessionView(learnerId: string, courseId: string, sessionId: string) {
+    const session = await this.getSession(learnerId, courseId, sessionId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    const unit = findUnit(curriculum, session.unitId);
+    if (!unit) throw new NotFoundError("Unit not found");
+    return {
+      session,
+      unit: { id: unit.id, title: unit.title, summary: unit.summary },
+      objectives: unit.objectives.filter((o) => session.objectiveIds.includes(o.id)),
+      demonstrated: demonstratedObjectives(session.turns, session.objectiveIds),
+    };
+  }
+
+  /**
+   * Sessions the learner walked away from without pressing "End session" still
+   * count: once idle for a while they are reviewed and saved automatically.
+   */
+  async finalizeStaleSessions(learnerId: string, courseId: string, now = Date.now()) {
+    const stale = (await this.storage.listSessions(learnerId, courseId)).filter(
+      (s) => !s.endedAt && now - lastActivity(s) >= STALE_MS && !this.activeReplies.has(`${learnerId}/${courseId}/${s.id}`),
+    );
+    let finalized = 0;
+    for (const s of stale) {
+      try {
+        await this.endSession(learnerId, courseId, s.id);
+        finalized++;
+      } catch (e) {
+        console.error(`[nexed] could not finalize session ${s.id}`, e);
+      }
+    }
+    return finalized;
   }
 
   async getSession(learnerId: string, courseId: string, sessionId: string) {
@@ -271,6 +309,14 @@ export class NexEd {
     await this.storage.saveCourse({ ...course, status: allDone ? "completed" : "active", updatedAt: new Date().toISOString() });
     return { session, review };
   }
+}
+
+/** Sessions idle this long are considered abandoned. */
+export const STALE_MS = 2 * 60 * 60 * 1000;
+
+function lastActivity(s: Session): number {
+  const last = s.turns[s.turns.length - 1]?.at ?? s.startedAt;
+  return new Date(last).getTime();
 }
 
 function mergeConsecutive(messages: { role: "user" | "assistant"; content: string }[]) {

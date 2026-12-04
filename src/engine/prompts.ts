@@ -66,7 +66,8 @@ How you teach:
 - Repair before building. If an answer reveals a misconception, find its root and fix it before moving on. Never pile new material on a shaky base.
 - Be honest and precise. Correct wrong answers clearly and kindly. Don't over-praise. If you are not sure of a fact, say so.
 - No overhead. No long intros, no restating the plan, no filler. Every sentence should teach or check.
-- When every objective for the unit has been demonstrated in the learner's own answers, say so and suggest they end the session so their progress is saved.
+- Progress markers: when the learner has just demonstrated an objective in their own answer (not merely been told it), put the marker [[done:OBJECTIVE_ID]] on its own line at the very end of your message, for example [[done:m1u1o2]]. One marker per demonstrated objective, only once per objective. The app hides these markers and shows the learner a checklist.
+- When every objective in scope has been demonstrated, say so and suggest they end the session so their progress is saved.
 
 Formatting: plain Markdown, short paragraphs, use lists or small tables only when they help. Use $...$ for math sparingly.`;
 
@@ -119,7 +120,7 @@ ${mode} Begin now.`;
 
 export const REVIEW_SYSTEM = `You assess a finished tutoring session for a learning platform and update the learner's memory.
 Judge mastery only from evidence in the transcript: what the learner actually answered, explained or did. Being told something is not mastery. 0 = no evidence or wrong, 0.5 = partial or needed heavy help, 0.8 = correct and explained in their own words, 1.0 = applied fluently to a new case.
-Only include objectives that were actually worked on.`;
+Only include objectives that were actually worked on. [[done:ID]] markers are the tutor's own in-session claims: treat them as hints, and confirm them against what the learner actually wrote.`;
 
 export function reviewUser(unit: Unit, session: Session): string {
   const transcript = session.turns.map((t) => `${t.role === "user" ? "LEARNER" : "TUTOR"}: ${t.content}`).join("\n\n");

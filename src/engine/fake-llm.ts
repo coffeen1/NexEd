@@ -24,10 +24,11 @@ export class FakeLLM implements LLM {
 
   async *stream({ messages }: { system: string; messages: ChatMessage[] }) {
     const turn = messages.filter((m) => m.role === "assistant").length;
+    const firstObjective = messages[0]?.content.match(/\[(m\d+u\d+o\d+)\]/)?.[1];
     const reply =
       turn === 0
         ? "Let's start. A property earns $120,000 a year in rent and costs $45,000 a year to operate. **What is its net operating income?**"
-        : "Right: NOI is income minus operating expenses, so $75,000. Next, if similar properties sell at a 6% cap rate, what is this one worth?";
+        : `Right: NOI is income minus operating expenses, so $75,000. Next, if similar properties sell at a 6% cap rate, what is this one worth?${firstObjective ? `\n\n[[done:${firstObjective}]]` : ""}`;
     for (const word of reply.split(/(?<= )/)) yield word;
   }
 }
