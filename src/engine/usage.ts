@@ -12,7 +12,7 @@ export type Usage = {
   cacheWriteTokens: number;
 };
 
-export type UsagePurpose = "placement" | "curriculum" | "tutor" | "review" | "profile" | "check" | "revision";
+export type UsagePurpose = "placement" | "curriculum" | "tutor" | "review" | "profile" | "check" | "revision" | "lesson-plan";
 
 export type UsageTotals = {
   calls: number;

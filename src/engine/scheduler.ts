@@ -11,7 +11,7 @@ import type {
   UnitCheck,
   TestOutResult,
 } from "./types";
-import { calibrateMastery, currentRecall, updateMemory } from "./memory-model";
+import { calibrateMastery, currentRecall, implicitCredit, updateMemory } from "./memory-model";
 
 /**
  * Pure scheduling logic: which unit comes next, when objectives are due for
@@ -237,6 +237,8 @@ export function pickPractice(curriculum: Curriculum, progress: Progress, now = n
  * strengthens memory and primes the new material.
  */
 export function pickWarmup(curriculum: Curriculum, progress: Progress, unit: Unit, now = new Date(), count = 2): string[] {
+  // (Callers pass count = 3 when the learner is wheel-spinning on this unit, to
+  // shore up the prerequisites underneath.)
   const prereqs = new Set(unit.prerequisites);
   const candidates: { id: string; recall: number; direct: boolean }[] = [];
   for (const u of allUnits(curriculum)) {
@@ -251,6 +253,37 @@ export function pickWarmup(curriculum: Curriculum, progress: Progress, unit: Uni
   }
   candidates.sort((a, b) => Number(b.direct) - Number(a.direct) || a.recall - b.recall);
   return candidates.slice(0, count).map((c) => c.id);
+}
+
+/** Weight of the partial review a prerequisite gets when the unit built on it is used successfully. */
+export const IMPLICIT_CREDIT_WEIGHT = 0.5;
+
+/**
+ * Fractional implicit repetition (Math Academy's FIRe, simplified to the unit
+ * graph): when a learner succeeds on a unit's objectives, the direct
+ * prerequisite units were exercised too, so their learned objectives get a
+ * partial review instead of a separate one. Skipped for objectives assessed
+ * directly this session and for ones the learner keeps forgetting (≥ 2 lapses),
+ * which need explicit review.
+ */
+export function applyImplicitCredit(progress: Progress, curriculum: Curriculum, unitId: string, review: SessionReview, assessedIds: string[], now = new Date()): Progress {
+  const unit = findUnit(curriculum, unitId);
+  if (!unit) return progress;
+  const own = new Set(unit.objectives.map((o) => o.id));
+  const succeeded = review.objectives.some((o) => own.has(o.id) && (o.correctUnaided ?? 0) > 0 && (o.incorrect ?? 0) === 0 && (progress.objectives[o.id]?.mastery ?? 0) >= HELD);
+  if (!succeeded) return progress;
+  const skip = new Set(assessedIds);
+  const next: Progress = structuredClone(progress);
+  for (const pre of unit.prerequisites) {
+    const pu = findUnit(curriculum, pre);
+    if (!pu) continue;
+    for (const o of pu.objectives) {
+      const p = next.objectives[o.id];
+      if (!p || skip.has(o.id) || (p.lapses ?? 0) >= 2 || p.mastery < HELD) continue;
+      next.objectives[o.id] = implicitCredit(p, IMPLICIT_CREDIT_WEIGHT, now);
+    }
+  }
+  return next;
 }
 
 /** Apply a practice session's review: objectives only, unit statuses stay as they are. */

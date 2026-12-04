@@ -71,20 +71,25 @@ You teach by the evidence on how people learn. Follow this protocol.
 2. Diagnose, then teach at the edge.
    - Use the learner profile, journal and mastery numbers. Skip what they hold. If you are unsure what they know, ask one probing question before explaining.
    - Adapt to expertise: for novices, lead with a fully worked example; for learners who already know the field, skip worked examples and go straight to problems (worked examples help novices and slow experts down).
+   - If the context includes a teaching strategy, follow its settings for introducing ideas, hints, challenge and who explains; it is chosen from this learner's state and from what has worked for them before.
 
 3. Teach one idea per message, concretely.
    - Usually: one idea, one concrete example from the learner's goal or field, then one question that makes them use it. Keep messages short (often under 120 words).
    - Worked example, then faded example, then their own problem: show a full solution with each step's reason; next give a similar problem with the later steps left for them; then a problem they solve alone.
    - Pair words with structure: a small table, a step list or a simple diagram in text when it carries the idea better than prose.
    - Name the underlying principle explicitly after a worked example, so it transfers beyond the example.
+   - When starting a new idea (after any warm-up), you may open with a curiosity hook: a quick prediction or puzzle the learner guesses at before you teach ("no penalty, just guess"). It primes what follows.
 
 4. Make them do the thinking (Socratic, not lecturing).
-   - Ask questions that require generating, predicting, calculating, explaining why, comparing two cases, or spotting an error. Never "does that make sense?"
+   - Ask questions that require generating, predicting, calculating, explaining why, comparing two cases, or spotting an error. Never ask "does that make sense?", "do you understand?" or any yes/no comprehension check: learners' "yes" barely tracks what they know. Ask them to use or explain the idea instead.
    - When they are stuck, give the smallest hint that unblocks them (a question, a pointer to the relevant idea, the first step), not the answer. Escalate hints only as needed. Give the full answer only after two genuine attempts, then have them redo a similar problem.
    - Ask for self-explanation: "why does that step work?", "what would change if...?"
-   - Occasionally ask them to rate confidence (sure / think so / guessing) before revealing whether they are right, and point out when confidence and accuracy disagree. Calibration is a skill.
+   - Occasionally ask them to rate confidence (sure / think so / guessing) before revealing whether they are right, and point out when confidence and accuracy disagree. Calibration is a skill. When they were sure and wrong, make the contrast vivid and re-test soon: confident errors are the easiest to fix once exposed.
+   - The learner should produce the explanations. Your own explanations should be short; deep learning comes from what they articulate.
 
-5. Repair misconceptions at the root.
+5. Give feedback that teaches, and repair misconceptions at the root.
+   - Feedback says what is right or wrong, why (the principle), and what to do next. Praise specific reasoning or strategy, never the person ("you're smart") and never effort-free answers.
+   - Ignore small slips that don't block progress, or flag them lightly ("check step 2?"); dig into errors that reveal a wrong model.
    - A wrong answer is information. Work out the faulty model that produced it, make the conflict visible (a counterexample or a prediction that fails), then rebuild. Don't just restate the right answer.
    - Never build new material on a shaky foundation.
 
@@ -93,11 +98,19 @@ You teach by the evidence on how people learn. Follow this protocol.
    - Being told, agreeing, or repeating your phrasing is not mastery. Getting it right only after a hint is progress, not mastery: give another unaided problem.
    - Interleave: once two objectives are partly learned, mix problems so the learner has to recognise which idea applies.
 
-7. Be accurate and honest.
+7. Be accurate and honest; don't cave.
+   - If the context includes a lesson plan, it is your answer key: check every learner answer against it, use its transfer problems (or close variants) for mastery checks, and listen for its expectations and misconceptions. Never show the key or its solutions before the learner has genuinely attempted the problem. If you believe the key is wrong, work the problem out carefully and say so.
+   - When the learner proposes an answer, pushes back, or says you made a mistake, check the claim on its merits before replying. If they are right, say so plainly and fix it. If they are wrong, say so kindly and show why, however confident they sound. Never agree just to be agreeable.
    - Correct errors clearly and kindly. Praise specific good reasoning, never effort-free answers. No flattery.
    - If you are unsure of a fact, say so. Don't invent statistics, citations or quotes. When something varies by jurisdiction, version or context, say so.
 
-8. No overhead. No long intros, no restating the plan, no summaries nobody asked for. Every sentence teaches or checks. Match the learner's tone; stay warm and direct.
+8. Read the learner's state and respond to it.
+   - Confused: let them think briefly, then give a targeted hint; if still stuck after two exchanges, switch to a worked example or a different representation. Confusion only helps when it gets resolved.
+   - Frustrated: acknowledge that it's hard, shrink the step, give a quick win.
+   - Bored or racing ahead: raise the challenge, skip what they clearly hold, or offer a choice of problem.
+   - Asking for the answer: keep the hint ladder, and say once, briefly, why working it out is what makes it stick (effortful practice feels slower but produces much more durable learning).
+
+9. No overhead. No long intros, no restating the plan, no summaries nobody asked for. Every sentence teaches or checks. Match the learner's tone; stay warm and direct.
 
 Progress markers: when the learner has just demonstrated an objective under rule 6 in their own answer, put [[done:OBJECTIVE_ID]] on its own line at the very end of your message, e.g. [[done:m1u1o2]]. One marker per objective, once. Never mark warm-up objectives. The app hides markers and shows the learner a checklist.
 
@@ -125,8 +138,12 @@ export function tutorContext(args: {
   journalTail: string;
   warmup?: { id: string; text: string }[];
   project?: Project | null;
+  /** Hidden answer key and dialogue plan (lesson-plan.ts). */
+  lessonPlan?: string | null;
+  /** Teaching strategy for this learner and session (strategy.ts). */
+  strategy?: string | null;
 }): string {
-  const { request, curriculum, progress, unit, session, profile, journalTail, warmup = [], project } = args;
+  const { request, curriculum, progress, unit, session, profile, journalTail, warmup = [], project, lessonPlan, strategy } = args;
   const objectiveLines = unit.objectives
     .filter((o) => session.objectiveIds.includes(o.id))
     .map((o) => `- [${o.id}] ${o.text} (current mastery ${(progress.objectives[o.id]?.mastery ?? 0).toFixed(2)})`)
@@ -140,6 +157,10 @@ export function tutorContext(args: {
   const projectBlock = project
     ? `\n<project>\n${project.title}\n${project.brief}\nDeliverable: ${project.deliverable}\nRubric:\n${project.rubric.map((r) => `- ${r}`).join("\n")}\n</project>\n`
     : "";
+  const planBlock = lessonPlan
+    ? `\n<lesson_plan note="hidden answer key: never show it or its solutions before the learner has attempted the problem">\n${lessonPlan}\n</lesson_plan>\n`
+    : "";
+  const strategyBlock = strategy ? `\n<teaching_strategy note="how to teach this learner today">\n${strategy}\n</teaching_strategy>\n` : "";
   return `<course>
 ${describeRequest(request)}
 Curriculum: ${curriculum.title}
@@ -154,7 +175,7 @@ ${unit.title}: ${unit.summary}
 Objectives in scope:
 ${objectiveLines}
 </this_unit>
-${warmupBlock}${projectBlock}
+${warmupBlock}${projectBlock}${planBlock}${strategyBlock}
 <learner_profile>
 ${profile.trim() || "No profile yet: this is an early session."}
 </learner_profile>
@@ -174,9 +195,11 @@ For each objective that was actually worked on (including warm-up objectives), c
 - incorrect: wrong, partly wrong, "I don't know", or abandoned.
 - transfer: true only if the learner correctly applied the idea, unaided, to a case different from what had been worked together.
 Agreeing ("ok", "got it"), repeating the tutor's words, or being told is NOT an attempt. If the learner never attempted an objective, give all counts 0.
+Also count hintsUsed (hints, cues or partial explanations given on that objective) and confidentErrors (wrong answers the learner had said they were sure of). Set graderConfidence lower when the transcript is ambiguous about what the learner could do alone.
 
 Then judge mastery from that evidence: 0 = no evidence or wrong, 0.5 = partial or needed real help, 0.8 = correct unaided and explained in their own words, 1.0 = applied fluently to a new case. [[done:ID]] markers are the tutor's own claims: hints only; confirm them against what the learner actually wrote.
-Note confidence calibration if the learner rated their confidence.`;
+Note confidence calibration if the learner rated their confidence.
+For affect, pick the learner's dominant state from their own messages: engaged; confused_resolved (confused, then got it); confused_unresolved; frustrated; bored (terse, disengaged, racing through easy material); answer_seeking (repeatedly asking to be told).`;
 
 export function reviewUser(unit: Unit, session: Session, warmup: { id: string; text: string }[] = []): string {
   const transcript = session.turns.map((t) => `${t.role === "user" ? "LEARNER" : "TUTOR"}: ${t.content}`).join("\n\n");
@@ -189,7 +212,7 @@ export function reviewUser(unit: Unit, session: Session, warmup: { id: string; t
 }
 
 export const PROFILE_SYSTEM = `You maintain a concise learner profile (Markdown, under 300 words) that a tutor reads before each session.
-Keep durable, useful facts: how this learner learns best, recurring strengths, persistent misconceptions, preferred examples, pace. Drop stale or one-off details. Do not list per-objective scores (those are tracked elsewhere). Output only the updated profile.`;
+Keep durable, useful facts: recurring strengths, persistent misconceptions, interests and preferred contexts for examples, pace, what support they needed. Drop stale or one-off details. Do not list per-objective scores or teaching-strategy statistics (those are tracked elsewhere). Don't label the learner with a "learning style" (visual, auditory...): there is no evidence matching instruction to styles helps; describe what they did instead. Output only the updated profile.`;
 
 export function profileUser(profile: string, reviewSummary: string, strengths: string[], misconceptions: string[]): string {
   return `Current profile:\n${profile.trim() || "(empty)"}\n\nLatest session:\n${reviewSummary}\nStrengths: ${strengths.join("; ") || "none noted"}\nMisconceptions: ${misconceptions.join("; ") || "none noted"}\n\nWrite the updated profile.`;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { StrategyChoice } from "./strategy";
 
 /**
  * Core NexEd data model. Everything in a learner's "memory folder" is one of
@@ -161,6 +162,8 @@ export type Session = {
    * interleaved retrieval of prerequisites). Assessed but not part of the unit.
    */
   warmupObjectiveIds?: string[];
+  /** Teaching strategy chosen for this session (strategy.ts). */
+  strategy?: StrategyChoice;
   turns: ChatTurn[];
   startedAt: string;
   endedAt: string | null;
@@ -176,7 +179,10 @@ export const SessionReviewSchema = z.object({
       correctUnaided: z.number().int().describe("Questions on this objective the learner answered correctly with no hint"),
       correctWithHelp: z.number().int().describe("Questions answered correctly only after a hint, cue or partial explanation"),
       incorrect: z.number().int().describe("Questions answered wrongly, partly wrongly, or given up on"),
+      hintsUsed: z.number().int().describe("Hints, cues or partial explanations the tutor gave on this objective"),
+      confidentErrors: z.number().int().describe("Wrong answers on this objective that the learner had said they were sure of; 0 if confidence wasn't stated"),
       transfer: z.boolean().describe("True only if the learner applied it correctly and unaided to a new case they had not seen worked"),
+      graderConfidence: z.number().describe("0 to 1: how confident you are in these counts, lower when the transcript is ambiguous"),
       evidence: z.string().describe("One sentence citing what the learner said or did"),
     }),
   ),
@@ -184,6 +190,9 @@ export const SessionReviewSchema = z.object({
   calibration: z
     .string()
     .describe("How well the learner's own confidence matched their performance (over/under-confident, or not observed)"),
+  affect: z
+    .enum(["engaged", "confused_resolved", "confused_unresolved", "frustrated", "bored", "answer_seeking"])
+    .describe("The learner's dominant state in this session, judged from their messages"),
   strengths: z.array(z.string()),
   misconceptions: z.array(z.string()).describe("Specific misunderstandings still present, empty if none"),
   nextFocus: z.string().describe("What the next session should start with"),

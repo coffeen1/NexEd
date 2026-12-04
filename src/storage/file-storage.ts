@@ -18,6 +18,9 @@ import type { Storage } from "./storage";
  *     sessions/<id>.json full transcripts
  *     checks/<unit>.json test-out quizzes
  *     history/*.json     earlier versions of the curriculum
+ *     events.json        attempt-level learning events (training data for the learner model)
+ *     strategy.json      teaching-strategy evidence: what has helped this learner recall later
+ *     lesson-plans/<unit>.json  hidden, verified answer keys the tutor teaches from
  */
 export class FileStorage implements Storage {
   constructor(private readonly root: string) {}
