@@ -168,7 +168,13 @@ export class NexEd {
       courses.map(async (course) => {
         const curriculum = await this.storage.getCurriculum(learnerId, course.id);
         const progress = await this.storage.getProgress(learnerId, course.id);
-        return { course, title: curriculum?.title ?? course.request.topic, stats: curriculum && progress ? courseStats(curriculum, progress) : null };
+        return {
+          course,
+          title: curriculum?.title ?? course.request.topic,
+          stats: curriculum && progress ? courseStats(curriculum, progress) : null,
+          reviewsDue: curriculum && progress ? dueReviews(curriculum, progress).length : 0,
+          nextUnit: curriculum && progress ? (nextUnit(curriculum, progress)?.title ?? null) : null,
+        };
       }),
     );
   }
@@ -220,6 +226,16 @@ export class NexEd {
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
     return session;
+  }
+
+  /** Archive or restore a course. Archiving only hides it; the memory folder is kept. */
+  setArchived(learnerId: string, courseId: string, archived: boolean) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const course = await this.mustCourse(learnerId, courseId);
+      const updated = { ...course, archived, updatedAt: new Date().toISOString() };
+      await this.storage.saveCourse(updated);
+      return updated;
+    });
   }
 
   /** The human-readable memory folder files, for the "memory" page. */

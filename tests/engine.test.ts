@@ -304,3 +304,20 @@ test("a practice session updates objectives without changing unit status", async
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("archiving hides a course without deleting it", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
+    await nexed.buildCurriculum("local", course.id);
+    await nexed.setArchived("local", course.id, true);
+    const [row] = await nexed.listCourses("local");
+    assert.equal(row.course.archived, true);
+    assert.equal(row.nextUnit, "Net operating income");
+    await nexed.setArchived("local", course.id, false);
+    assert.equal((await nexed.listCourses("local"))[0].course.archived, false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

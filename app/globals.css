@@ -86,3 +86,4 @@ table.usage { width: 100%; border-collapse: collapse; margin-top: 10px; }
 table.usage th, table.usage td { text-align: right; padding: 4px 6px; border-top: 1px solid var(--border); }
 table.usage th:first-child, table.usage td:first-child { text-align: left; }
 details.card { overflow-x: auto; }
+.linklike { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; cursor: pointer; text-decoration: underline; }

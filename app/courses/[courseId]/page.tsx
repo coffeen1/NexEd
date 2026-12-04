@@ -249,7 +249,18 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
       <p className="small muted">
         Everything is stored as plain files in your memory folder. <Link href={`/courses/${courseId}/memory`}>Open your memory: profile, journal and plan →</Link>
       </p>
-      <p><Link href="/">← All courses</Link></p>
+      <p style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <Link href="/">← All courses</Link>
+        <button
+          className="linklike small"
+          onClick={async () => {
+            await api(`/api/courses/${courseId}`, { archived: !data.course.archived }, "PATCH");
+            router.push("/");
+          }}
+        >
+          {data.course.archived ? "Restore course" : "Archive course"}
+        </button>
+      </p>
     </>
   );
 }

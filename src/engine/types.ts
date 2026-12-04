@@ -114,6 +114,8 @@ export type Course = {
   learnerId: string;
   request: CourseRequest;
   status: CourseStatus;
+  /** Hidden from the course list; nothing is deleted. */
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 };
