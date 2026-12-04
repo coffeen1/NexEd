@@ -27,6 +27,8 @@ export type LearningEvent = {
   /** Wrong answers the learner had said they were sure of (overconfidence). */
   confidentErrors?: number;
   transfer: boolean;
+  /** Outcome of the first attempt in the session: the recall outcome FSRS models. */
+  firstAttempt?: "unaided_correct" | "correct_with_help" | "incorrect" | "none";
   /** Reviewer's own 0..1 confidence in these labels (LLM grading is noisy). */
   graderConfidence: number;
   /** The reviewer's raw judgement, before calibration. */
@@ -87,7 +89,8 @@ export function recentBehaviour(log: EventLog, n = 20) {
 export function predictionQuality(log: EventLog) {
   const rows = log
     .filter((e) => e.predictedRecall !== null && attemptsOf(e) > 0)
-    .map((e) => ({ p: Math.min(0.99, Math.max(0.01, e.predictedRecall!)), y: e.correctUnaided > 0 && e.incorrect === 0 ? 1 : 0 }));
+    // The outcome is the first attempt (what recall predicts); older rows fall back to the session counts.
+    .map((e) => ({ p: Math.min(0.99, Math.max(0.01, e.predictedRecall!)), y: (e.firstAttempt ? e.firstAttempt === "unaided_correct" : e.correctUnaided > 0 && e.incorrect === 0) ? 1 : 0 }))
   if (!rows.length) return null;
   const logLoss = -rows.reduce((s, r) => s + (r.y ? Math.log(r.p) : Math.log(1 - r.p)), 0) / rows.length;
   const rmse = Math.sqrt(rows.reduce((s, r) => s + (r.p - r.y) ** 2, 0) / rows.length);

@@ -162,7 +162,7 @@ test("implicit credit: succeeding on a unit gives its prerequisites a partial re
   p.objectives.ao1 = learned;
   p.objectives.bo1 = { ...learned, mastery: 0.85 };
   const review = { summary: "", unitComplete: true, calibration: "", affect: "engaged" as const, strengths: [], misconceptions: [], nextFocus: "",
-    objectives: [{ id: "bo1", mastery: 0.85, correctUnaided: 2, correctWithHelp: 0, incorrect: 0, hintsUsed: 0, confidentErrors: 0, transfer: false, graderConfidence: 0.9, evidence: "", unaidedQuotes: [] }] };
+    objectives: [{ id: "bo1", mastery: 0.85, correctUnaided: 2, correctWithHelp: 0, incorrect: 0, hintsUsed: 0, confidentErrors: 0, transfer: false, graderConfidence: 0.9, evidence: "", firstAttempt: "unaided_correct" as const, unaidedQuotes: [] }] };
   const out = applyImplicitCredit(p, c, "b", review, ["bo1"], later);
   assert.ok(out.objectives.ao1.stability! > learned.stability!);
   // An objective the learner keeps forgetting needs explicit review instead.

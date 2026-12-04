@@ -11,7 +11,7 @@ import type {
   UnitCheck,
   TestOutResult,
 } from "./types";
-import { calibrateMastery, currentRecall, implicitCredit, updateMemory } from "./memory-model";
+import { calibrateMastery, currentRecall, implicitCredit, recallGradeFrom, updateMemory } from "./memory-model";
 
 /**
  * Pure scheduling logic: which unit comes next, when objectives are due for
@@ -126,7 +126,8 @@ function applyAssessments(next: Progress, review: SessionReview, valid: Set<stri
     const attempts = evidence.correctUnaided + evidence.correctWithHelp + evidence.incorrect;
     if (attempts === 0) continue; // the learner was only told: nothing was measured
     const mastery = calibrateMastery(o.mastery, evidence, prev.lastReviewed ? prev.mastery : null);
-    next.objectives[o.id] = recheckConfidentErrors(updateMemory(prev, mastery, now, evidence.transfer), o.confidentErrors ?? 0, now);
+    const recall = recallGradeFrom(o.firstAttempt, evidence.incorrect > 0 || evidence.correctWithHelp > 0, evidence.transfer);
+    next.objectives[o.id] = recheckConfidentErrors(updateMemory(prev, mastery, now, evidence.transfer, recall), o.confidentErrors ?? 0, now);
   }
 }
 
@@ -383,6 +384,9 @@ export function sessionMinutes(session: Session, capMinutes = 10): number {
 const dayKey = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Streak, recent study time and per-module mastery for the dashboard. */
+/** Typical session length used to turn the weekly time budget into a session goal. */
+export const WEEKLY_SESSION_MINUTES = 40;
+
 export function learningStats(curriculum: Curriculum, progress: Progress, sessions: Session[], hoursPerWeek: number, now = new Date()) {
   const studied = sessions.filter((s) => s.turns.some((t) => t.role === "user"));
   const days = new Set(studied.flatMap((s) => s.turns.filter((t) => t.role === "user").map((t) => dayKey(new Date(t.at)))));
@@ -405,5 +409,31 @@ export function learningStats(curriculum: Curriculum, progress: Progress, sessio
     }, 0) / Math.max(1, objectives.length);
     return { id: m.id, title: m.title, mastery: Math.round(mastery * 100), retention: Math.round(retention * 100) };
   });
-  return { streak, minutesThisWeek, weeklyGoalMinutes: Math.round(hoursPerWeek * 60), sessionsCompleted: studied.filter((s) => s.endedAt).length, modules };
+  // Weekly task goal and weeks-in-a-row instead of a daily streak: task goals
+  // ("3 sessions this week") beat outcome goals in field experiments (Clark et
+  // al. 2020), weekly streaks raised effort without discouragement (IDB Peru,
+  // ~60k students), and broken daily streaks cut engagement when learners
+  // blame themselves (Silverman & Barasch 2023). A missed day never breaks it.
+  const sessionsThisWeek = studied.filter((s) => new Date(s.startedAt).getTime() >= weekAgo).length;
+  const weeklySessionGoal = Math.min(7, Math.max(1, Math.round((hoursPerWeek * 60) / WEEKLY_SESSION_MINUTES)));
+  let weeksActive = 0;
+  const starts = studied.map((s) => new Date(s.startedAt).getTime());
+  // Count back in 7-day windows; an empty current window doesn't end the run yet.
+  for (let w = 0; ; w++) {
+    const end = now.getTime() - w * 7 * DAY_MS;
+    const has = starts.some((t) => t <= end && t > end - 7 * DAY_MS);
+    if (has) weeksActive++;
+    else if (w > 0) break;
+    if (w > 520) break;
+  }
+  return {
+    streak,
+    weeksActive,
+    sessionsThisWeek,
+    weeklySessionGoal,
+    minutesThisWeek,
+    weeklyGoalMinutes: Math.round(hoursPerWeek * 60),
+    sessionsCompleted: studied.filter((s) => s.endedAt).length,
+    modules,
+  };
 }

@@ -62,7 +62,7 @@ test("review credit needs verbatim learner quotes", () => {
   assert.ok(!quoteInLearnerTurns("subtract expenses from $120,000", turns), "tutor text never counts");
   assert.ok(!quoteInLearnerTurns("NOI is $80,000", turns));
 
-  const base = { mastery: 0.9, correctWithHelp: 0, incorrect: 0, hintsUsed: 0, confidentErrors: 0, graderConfidence: 0.9, evidence: "" };
+  const base = { firstAttempt: "unaided_correct" as const, mastery: 0.9, correctWithHelp: 0, incorrect: 0, hintsUsed: 0, confidentErrors: 0, graderConfidence: 0.9, evidence: "" };
   const review = {
     summary: "", unitComplete: true, calibration: "", affect: "engaged", strengths: [], misconceptions: [], nextFocus: "",
     objectives: [

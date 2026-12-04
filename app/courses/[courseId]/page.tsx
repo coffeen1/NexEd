@@ -22,7 +22,7 @@ type Overview = {
     reviews: { unitId: string; objectiveIds: string[] }[];
     stats: { unitsDone: number; unitsTotal: number; objectivesHeld: number; objectivesTotal: number; remainingMinutes: number; percent: number };
     usage: { totals: UsageTotals; byPurpose: Record<string, UsageTotals> };
-    learning: { streak: number; minutesThisWeek: number; weeklyGoalMinutes: number; sessionsCompleted: number; modules: { id: string; title: string; mastery: number; retention: number }[] };
+    learning: { streak: number; weeksActive: number; sessionsThisWeek: number; weeklySessionGoal: number; minutesThisWeek: number; weeklyGoalMinutes: number; sessionsCompleted: number; modules: { id: string; title: string; mastery: number; retention: number }[] };
   } | null;
   profile: string;
 };
@@ -125,11 +125,14 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
       </div>
 
       <div className="stats">
-        <div className="stat"><div className="value">{plan.learning.streak}🔥</div><div className="label">day streak</div></div>
-        <div className="stat">
-          <div className="value">{minutesLabel(plan.learning.minutesThisWeek)}</div>
-          <div className="label">this week · goal {minutesLabel(plan.learning.weeklyGoalMinutes)}</div>
-          <div className="bar" style={{ marginTop: 6 }}><div style={{ width: `${Math.min(100, (plan.learning.minutesThisWeek / Math.max(1, plan.learning.weeklyGoalMinutes)) * 100)}%` }} /></div>
+        <div className="stat" title="Sessions in the last 7 days, against a goal set from your weekly time budget">
+          <div className="value">{plan.learning.sessionsThisWeek}/{plan.learning.weeklySessionGoal}</div>
+          <div className="label">sessions this week · {minutesLabel(plan.learning.minutesThisWeek)}</div>
+          <div className="bar" style={{ marginTop: 6 }}><div style={{ width: `${Math.min(100, (plan.learning.sessionsThisWeek / Math.max(1, plan.learning.weeklySessionGoal)) * 100)}%` }} /></div>
+        </div>
+        <div className="stat" title="Weeks in a row with at least one session. Missing a day never breaks it.">
+          <div className="value">{plan.learning.weeksActive}</div>
+          <div className="label">week{plan.learning.weeksActive === 1 ? "" : "s"} in a row</div>
         </div>
         <div className="stat"><div className="value">{plan.learning.sessionsCompleted}</div><div className="label">sessions completed</div></div>
         <div className="stat"><div className="value">{plan.reviews.length}</div><div className="label">reviews due</div></div>

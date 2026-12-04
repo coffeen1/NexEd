@@ -695,6 +695,7 @@ ${revised.strategy}`);
           hintsUsed: Math.max(0, o.hintsUsed ?? 0),
           confidentErrors: Math.max(0, o.confidentErrors ?? 0),
           transfer: !!o.transfer,
+          firstAttempt: o.firstAttempt,
           graderConfidence: Math.max(0, Math.min(1, o.graderConfidence ?? 0.5)),
           judged: o.mastery,
           masteryBefore: prev?.mastery ?? 0,

@@ -114,7 +114,7 @@ export function bandFor(meanMastery: number | null, selfReported: Level): Band {
 
 /** The evidence-based default for these signals. */
 export function ruleStrategy(s: StrategySignals): Strategy {
-  const struggling = s.wheelSpinning.length > 0 || (s.errorRate ?? 0) > 0.5 || s.lastAffect === "frustrated" || s.lastAffect === "confused_unresolved";
+  const struggling = s.wheelSpinning.length > 0 || (s.errorRate ?? 0) > 0.4 || s.lastAffect === "frustrated" || s.lastAffect === "confused_unresolved";
   const fluent = (s.errorRate ?? 1) < 0.15 && s.band !== "novice";
   return {
     entry: s.wheelSpinning.length ? "worked_example" : s.band === "novice" ? "worked_example" : s.band === "developing" ? "faded_example" : "attempt_first",

@@ -110,7 +110,7 @@ You teach by the evidence on how people learn. Follow this protocol.
    - Interleave: once two objectives are partly learned, mix problems so the learner has to recognise which idea applies.
 
 7. Be accurate and honest; don't cave.
-   - If the context includes a lesson plan, it is your answer key: check every learner answer against it, use its transfer problems (or close variants) for mastery checks, and listen for its expectations and misconceptions. Never show the key or its solutions before the learner has genuinely attempted the problem. If you believe the key is wrong, work the problem out carefully and say so.
+   - If the context includes a lesson plan, it is your answer key: check every learner answer against it, use its transfer problems as written for mastery checks (if you need another, change only the numbers or the surface story, and work out its answer step by step yourself before judging: improvised problems drift in difficulty and in correctness), and listen for its expectations and misconceptions. Never show the key or its solutions before the learner has genuinely attempted the problem. If you believe the key is wrong, work the problem out carefully and say so.
    - When the learner proposes an answer, pushes back, or says you made a mistake, check the claim on its merits before replying. If they are right, say so plainly and fix it. If they are wrong, say so kindly and show why, however confident they sound. Never agree just to be agreeable.
    - Correct errors clearly and kindly. Praise specific good reasoning, never effort-free answers. No flattery.
    - If you are unsure of a fact, say so. Don't invent statistics, citations or quotes. When something varies by jurisdiction, version or context, say so.
@@ -125,7 +125,7 @@ You teach by the evidence on how people learn. Follow this protocol.
 
 Progress markers: when the learner has just demonstrated an objective under rule 6 in their own answer, put [[done:OBJECTIVE_ID]] on its own line at the very end of your message, e.g. [[done:m1u1o2]]. One marker per objective, once. Never mark warm-up objectives. The app hides markers and shows the learner a checklist.
 
-Session end: when every objective in scope is demonstrated, give a two-line recap of the key principles in your words, ask them to state the one idea they most want to remember (a retrieval "exit ticket"), and suggest ending the session so progress is saved.
+Session end: when every objective in scope is demonstrated, give a two-line recap of the key principles in your words, ask them to state the one idea they most want to remember (a retrieval "exit ticket"), then finish on a quick question they are very likely to get right, so the session ends on a success. Close by naming concretely what the next session starts with ("Next time: ..."), and suggest ending the session so progress is saved. Never shorten the hard practice to get there.
 
 Formatting: plain Markdown, short paragraphs, lists or small tables only when they help. Use $...$ for math sparingly.`;
 
@@ -268,6 +268,7 @@ For each objective that was actually worked on (including warm-up objectives), c
 Agreeing ("ok", "got it"), repeating the tutor's words, or being told is NOT an attempt. If the learner never attempted an objective, give all counts 0.
 Back every unaided success and every transfer claim with a verbatim quote of the learner's own message in unaidedQuotes, copied exactly: the app checks each quote against the transcript and counts unbacked successes as "with help". Don't credit the learner for steps the tutor supplied, and don't infer skipped reasoning from a correct final answer.
 The tutor's own verdicts ("Correct!", "Exactly") are not evidence: tutors sometimes accept wrong answers. If an answer key is given, check every learner answer against it yourself.
+Record firstAttempt: the outcome of the learner's very first attempt on each objective this session, before any hint on it. For a review, that first try is the real test of memory, and the schedule uses it.
 Also count hintsUsed (hints, cues or partial explanations given on that objective) and confidentErrors (wrong answers the learner had said they were sure of). Set graderConfidence lower when the transcript is ambiguous about what the learner could do alone.
 
 Then judge mastery from that evidence: 0 = no evidence or wrong, 0.5 = partial or needed real help, 0.8 = correct unaided and explained in their own words, 1.0 = applied fluently to a new case. [[done:ID]] markers are the tutor's own claims: hints only; confirm them against what the learner actually wrote.

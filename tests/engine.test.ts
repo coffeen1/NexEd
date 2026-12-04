@@ -40,7 +40,7 @@ test("prerequisites gate units", () => {
   assert.equal(nextUnit(curriculum, p)?.id, "m1u4");
 });
 
-const ev = (id: string, mastery: number, correctUnaided: number, correctWithHelp = 0, incorrect = 0, transfer = false) => ({ id, mastery, correctUnaided, correctWithHelp, incorrect, hintsUsed: correctWithHelp, confidentErrors: 0, transfer, graderConfidence: 0.9, evidence: "", unaidedQuotes: [] as string[] });
+const ev = (id: string, mastery: number, correctUnaided: number, correctWithHelp = 0, incorrect = 0, transfer = false) => ({ id, mastery, correctUnaided, correctWithHelp, incorrect, hintsUsed: correctWithHelp, confidentErrors: 0, transfer, graderConfidence: 0.9, evidence: "", firstAttempt: (correctUnaided > 0 ? "unaided_correct" : correctWithHelp > 0 ? "correct_with_help" : incorrect > 0 ? "incorrect" : "none") as "unaided_correct" | "correct_with_help" | "incorrect" | "none", unaidedQuotes: [] as string[] });
 const review = (objectives: ReturnType<typeof ev>[], unitComplete = false) => ({ summary: "", objectives, unitComplete, calibration: "not observed", affect: "engaged" as const, strengths: [], misconceptions: [], nextFocus: "" });
 const DAY = 86400000;
 
