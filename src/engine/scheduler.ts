@@ -5,6 +5,7 @@ import type {
   PlacementQuiz,
   PlacementResult,
   Progress,
+  Session,
   SessionReview,
   Unit,
   UnitCheck,
@@ -227,4 +228,38 @@ export function progressSummary(curriculum: Curriculum, progress: Progress): str
       return `${u.id} ${u.title}: ${st}${st === "in_progress" ? ` (${Math.round(m * 100)}%)` : ""}`;
     })
     .join("\n");
+}
+
+/**
+ * Active minutes in a session: time between consecutive turns, with each gap
+ * capped so a learner who walked away mid-session isn't credited for it.
+ */
+export function sessionMinutes(session: Session, capMinutes = 10): number {
+  const times = [session.startedAt, ...session.turns.map((t) => t.at)].map((t) => new Date(t).getTime());
+  let ms = 0;
+  for (let i = 1; i < times.length; i++) ms += Math.min(Math.max(0, times[i] - times[i - 1]), capMinutes * 60000);
+  return ms / 60000;
+}
+
+const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Streak, recent study time and per-module mastery for the dashboard. */
+export function learningStats(curriculum: Curriculum, progress: Progress, sessions: Session[], hoursPerWeek: number, now = new Date()) {
+  const studied = sessions.filter((s) => s.turns.some((t) => t.role === "user"));
+  const days = new Set(studied.flatMap((s) => s.turns.filter((t) => t.role === "user").map((t) => dayKey(new Date(t.at)))));
+  let streak = 0;
+  const cursor = new Date(now);
+  if (!days.has(dayKey(cursor))) cursor.setUTCDate(cursor.getUTCDate() - 1); // today not studied yet: streak can still be alive
+  while (days.has(dayKey(cursor))) {
+    streak++;
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+  }
+  const weekAgo = now.getTime() - 7 * DAY_MS;
+  const minutesThisWeek = Math.round(studied.filter((s) => new Date(s.startedAt).getTime() >= weekAgo).reduce((sum, s) => sum + sessionMinutes(s), 0));
+  const modules = curriculum.modules.map((m) => {
+    const objectives = m.units.flatMap((u) => u.objectives);
+    const mastery = objectives.reduce((s, o) => s + (progress.objectives[o.id]?.mastery ?? 0), 0) / Math.max(1, objectives.length);
+    return { id: m.id, title: m.title, mastery: Math.round(mastery * 100) };
+  });
+  return { streak, minutesThisWeek, weeklyGoalMinutes: Math.round(hoursPerWeek * 60), sessionsCompleted: studied.filter((s) => s.endedAt).length, modules };
 }

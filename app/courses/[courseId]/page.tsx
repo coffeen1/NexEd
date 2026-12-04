@@ -18,6 +18,7 @@ type Overview = {
     next: string | null;
     reviews: { unitId: string; objectiveIds: string[] }[];
     stats: { unitsDone: number; unitsTotal: number; objectivesHeld: number; objectivesTotal: number; remainingMinutes: number; percent: number };
+    learning: { streak: number; minutesThisWeek: number; weeklyGoalMinutes: number; sessionsCompleted: number; modules: { id: string; title: string; mastery: number }[] };
   } | null;
   profile: string;
 };
@@ -119,6 +120,17 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
         </p>
       </div>
 
+      <div className="stats">
+        <div className="stat"><div className="value">{plan.learning.streak}🔥</div><div className="label">day streak</div></div>
+        <div className="stat">
+          <div className="value">{minutesLabel(plan.learning.minutesThisWeek)}</div>
+          <div className="label">this week · goal {minutesLabel(plan.learning.weeklyGoalMinutes)}</div>
+          <div className="bar" style={{ marginTop: 6 }}><div style={{ width: `${Math.min(100, (plan.learning.minutesThisWeek / Math.max(1, plan.learning.weeklyGoalMinutes)) * 100)}%` }} /></div>
+        </div>
+        <div className="stat"><div className="value">{plan.learning.sessionsCompleted}</div><div className="label">sessions completed</div></div>
+        <div className="stat"><div className="value">{plan.reviews.length}</div><div className="label">reviews due</div></div>
+      </div>
+
       {error && <p className="error">{error}</p>}
 
       {plan.reviews.length > 0 && (
@@ -186,11 +198,24 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
         </div>
       ))}
 
+      <h2>Mastery by module</h2>
+      <div className="card">
+        {plan.learning.modules.map((m) => (
+          <div key={m.id} className="module-row">
+            <span>{m.title}</span>
+            <div className="bar"><div style={{ width: `${m.mastery}%` }} /></div>
+            <span>{m.mastery}%</span>
+          </div>
+        ))}
+      </div>
+
       <h2>What NexEd remembers about you</h2>
       <div className="card small">
         <ReactMarkdown>{data.profile || "_Nothing yet. This fills in after your first session._"}</ReactMarkdown>
       </div>
-      <p className="small muted">Everything is stored as plain files in your memory folder: <code>data/learners/local/courses/{courseId}/</code></p>
+      <p className="small muted">
+        Everything is stored as plain files in your memory folder. <Link href={`/courses/${courseId}/memory`}>Open your memory: profile, journal and plan →</Link>
+      </p>
       <p><Link href="/">← All courses</Link></p>
     </>
   );

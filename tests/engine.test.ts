@@ -210,3 +210,20 @@ test("test-out skips a unit and plan revision keeps progress", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("session minutes cap idle gaps; stats compute streak and weekly time", async () => {
+  const { sessionMinutes, learningStats } = await import("../src/engine/scheduler");
+  const at = (iso: string) => ({ role: "user" as const, content: "x", at: iso });
+  const s = (id: string, start: string, turns: string[], ended = true) => ({
+    id, courseId: "c", unitId: "m1u1", kind: "learn" as const, objectiveIds: [], startedAt: start, endedAt: ended ? turns[turns.length - 1] : null, turns: turns.map(at),
+  });
+  const a = s("a", "2026-03-10T10:00:00Z", ["2026-03-10T10:05:00Z", "2026-03-10T12:00:00Z"]); // 5 min + capped 10
+  assert.equal(sessionMinutes(a), 15);
+  const sessions = [a, s("b", "2026-03-09T09:00:00Z", ["2026-03-09T09:02:00Z"]), s("c", "2026-03-07T09:00:00Z", ["2026-03-07T09:02:00Z"])];
+  const stats = learningStats(curriculum, initialProgress(curriculum), sessions, 2, new Date("2026-03-10T20:00:00Z"));
+  assert.equal(stats.streak, 2, "Mar 9-10; gap on Mar 8 breaks it");
+  assert.equal(stats.minutesThisWeek, 19);
+  assert.equal(stats.weeklyGoalMinutes, 120);
+  assert.equal(stats.modules[0].mastery, 18, "one of four objectives at 0.7 from placement");
+  assert.equal(learningStats(curriculum, initialProgress(curriculum), sessions, 2, new Date("2026-03-11T08:00:00Z")).streak, 2, "streak alive before today's study");
+});

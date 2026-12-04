@@ -23,14 +23,17 @@ import {
   applyReview,
   applyTestOut,
   courseStats,
+  curriculumToMarkdown,
   dueReviews,
   findUnit,
   gradePlacement,
   gradeUnitCheck,
   initialProgress,
+  learningStats,
   migrateProgress,
   nextUnit,
   progressSummary,
+  sessionMinutes,
 } from "./scheduler";
 import {
   CurriculumSchema,
@@ -169,6 +172,7 @@ export class NexEd {
             next: nextUnit(curriculum, progress)?.id ?? null,
             reviews: dueReviews(curriculum, progress).map((r) => ({ unitId: r.unit.id, objectiveIds: r.objectiveIds })),
             stats: courseStats(curriculum, progress),
+            learning: learningStats(curriculum, progress, await this.storage.listSessions(learnerId, courseId), course.request.hoursPerWeek),
           }
         : null;
     const profile = curriculum ? await this.storage.getProfile(learnerId, courseId) : "";
@@ -195,6 +199,18 @@ export class NexEd {
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
     return session;
+  }
+
+  /** The human-readable memory folder files, for the "memory" page. */
+  async memory(learnerId: string, courseId: string) {
+    const course = await this.mustCourse(learnerId, courseId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    return {
+      topic: course.request.topic,
+      profile: await this.storage.getProfile(learnerId, courseId),
+      journal: await this.storage.getJournal(learnerId, courseId),
+      curriculum: curriculumToMarkdown(curriculum),
+    };
   }
 
   /** Write a quick check the learner can pass to skip a unit they already know. */
@@ -360,8 +376,7 @@ ${revised.strategy}`);
     }
 
     const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session), schema: SessionReviewSchema, effort: "medium" });
-    const minutes = (new Date(session.endedAt).getTime() - new Date(session.startedAt).getTime()) / 60000;
-    const updated = applyReview(progress, curriculum, unit.id, review, Math.min(minutes, 240));
+    const updated = applyReview(progress, curriculum, unit.id, review, sessionMinutes(session));
     await this.storage.saveProgress(learnerId, courseId, updated);
 
     const profile = await this.storage.getProfile(learnerId, courseId);
