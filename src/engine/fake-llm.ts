@@ -1,0 +1,83 @@
+import type { z } from "zod";
+import type { ChatMessage, LLM } from "./llm";
+import { CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM } from "./prompts";
+import type { Curriculum, PlacementQuiz, SessionReview } from "./types";
+
+/**
+ * Offline stand-in for the model. Used by tests and by `NEXED_FAKE_LLM=1` so
+ * the whole app can be clicked through without an API key.
+ */
+export class FakeLLM implements LLM {
+  async structured<S extends z.ZodType>({ system, user, schema }: { system: string; user: string; schema: S }) {
+    let value: unknown;
+    if (system === PLACEMENT_SYSTEM) value = fakeQuiz();
+    else if (system === CURRICULUM_SYSTEM) value = fakeCurriculum();
+    else if (system === REVIEW_SYSTEM) value = fakeReview(user);
+    else throw new Error("FakeLLM: unknown structured prompt");
+    return schema.parse(value) as z.infer<S>;
+  }
+
+  async text({ system }: { system: string; user: string }) {
+    if (system === PROFILE_SYSTEM) return "- Learns well from worked numeric examples.\n- Moves quickly through definitions.";
+    return "ok";
+  }
+
+  async *stream({ messages }: { system: string; messages: ChatMessage[] }) {
+    const turn = messages.filter((m) => m.role === "assistant").length;
+    const reply =
+      turn === 0
+        ? "Let's start. A property earns $120,000 a year in rent and costs $45,000 a year to operate. **What is its net operating income?**"
+        : "Right: NOI is income minus operating expenses, so $75,000. Next, if similar properties sell at a 6% cap rate, what is this one worth?";
+    for (const word of reply.split(/(?<= )/)) yield word;
+  }
+}
+
+function fakeQuiz(): PlacementQuiz {
+  return {
+    questions: [
+      { id: "q1", concept: "Net operating income", level: "beginner", prompt: "NOI equals…", options: ["Revenue minus operating expenses", "Revenue minus debt service", "Cash flow after tax"], correctIndex: 0 },
+      { id: "q2", concept: "Cap rates", level: "intermediate", prompt: "A higher cap rate for the same NOI implies…", options: ["A higher value", "A lower value", "No change"], correctIndex: 1 },
+      { id: "q3", concept: "Waterfalls", level: "advanced", prompt: "A preferred return is paid…", options: ["Before the promote", "After the promote", "Only at sale"], correctIndex: 0 },
+    ],
+  };
+}
+
+function fakeCurriculum(): Curriculum {
+  return {
+    title: "Real Estate Finance: Beginner to Expert",
+    summary: "Value, finance and structure real estate deals with confidence.",
+    strategy: "Foundations of cash flow first, then valuation, then debt and equity structures.",
+    modules: [
+      {
+        id: "m1",
+        title: "Cash flow foundations",
+        summary: "How a property makes money.",
+        units: [
+          { id: "m1u1", title: "Net operating income", summary: "From rent roll to NOI.", objectives: [{ id: "m1u1o1", text: "Calculate NOI from income and expenses" }, { id: "m1u1o2", text: "Explain why debt service is excluded from NOI" }], prerequisites: [], estimatedMinutes: 30, priority: "core", alreadyKnown: false },
+          { id: "m1u2", title: "Cap rates", summary: "Valuing income.", objectives: [{ id: "m1u2o1", text: "Value a property from NOI and a cap rate" }], prerequisites: ["m1u1"], estimatedMinutes: 30, priority: "core", alreadyKnown: false },
+        ],
+      },
+      {
+        id: "m2",
+        title: "Debt",
+        summary: "Leverage and its risks.",
+        units: [
+          { id: "m2u1", title: "DSCR and LTV", summary: "How lenders size loans.", objectives: [{ id: "m2u1o1", text: "Compute DSCR and max loan size" }], prerequisites: ["m1u2"], estimatedMinutes: 45, priority: "core", alreadyKnown: false },
+          { id: "m2u2", title: "History of mortgage markets", summary: "Context.", objectives: [{ id: "m2u2o1", text: "Describe the 2008 CMBS crisis" }], prerequisites: [], estimatedMinutes: 20, priority: "optional", alreadyKnown: false },
+        ],
+      },
+    ],
+  };
+}
+
+function fakeReview(user: string): SessionReview {
+  const ids = [...user.matchAll(/\[(m\d+u\d+o\d+)\]/g)].map((m) => m[1]);
+  return {
+    summary: "Covered the unit's core idea with a worked example; the learner answered correctly.",
+    objectives: [...new Set(ids)].map((id) => ({ id, mastery: 0.85, evidence: "Answered the worked example correctly." })),
+    unitComplete: true,
+    strengths: ["Quick with arithmetic"],
+    misconceptions: [],
+    nextFocus: "Move on to the next unit.",
+  };
+}

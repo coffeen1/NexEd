@@ -1,0 +1,157 @@
+import { z } from "zod";
+
+/**
+ * Core NexEd data model. Everything in a learner's "memory folder" is one of
+ * these shapes, stored as plain JSON/Markdown so it stays inspectable.
+ */
+
+export const LEVELS = ["none", "beginner", "intermediate", "advanced", "expert"] as const;
+export type Level = (typeof LEVELS)[number];
+
+export const CourseRequestSchema = z.object({
+  topic: z.string().min(2).max(200),
+  currentLevel: z.enum(LEVELS),
+  targetLevel: z.enum(LEVELS),
+  hoursPerWeek: z.number().min(0.5).max(80),
+  /** Why the learner wants this. Shapes examples and priorities. */
+  goal: z.string().max(1000).default(""),
+  /** Free-text description of what the learner already knows. */
+  background: z.string().max(2000).default(""),
+});
+export type CourseRequest = z.infer<typeof CourseRequestSchema>;
+
+// ---------- Placement ----------
+
+/** Schema the model fills when writing a placement quiz. */
+export const PlacementQuizSchema = z.object({
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      concept: z.string().describe("The concept or skill this question probes"),
+      level: z.enum(LEVELS).describe("Level at which a learner should be able to answer"),
+      prompt: z.string(),
+      options: z.array(z.string()).describe("3-5 answer options, without an 'I don't know' option"),
+      correctIndex: z.number().int(),
+    }),
+  ),
+});
+export type PlacementQuiz = z.infer<typeof PlacementQuizSchema>;
+
+export type PlacementAnswer = { questionId: string; choice: number | null /* null = I don't know */ };
+
+export type PlacementResult = {
+  concept: string;
+  level: Level;
+  outcome: "correct" | "incorrect" | "unknown";
+};
+
+// ---------- Curriculum ----------
+
+export const PRIORITIES = ["core", "important", "optional"] as const;
+
+/** Schema the model fills when planning the curriculum. */
+export const CurriculumSchema = z.object({
+  title: z.string(),
+  summary: z.string().describe("2-3 sentences: what the learner will be able to do at the end"),
+  strategy: z
+    .string()
+    .describe("How this plan gets the learner to the target fastest: what was cut, what is prioritised and why"),
+  modules: z.array(
+    z.object({
+      id: z.string().describe("Short stable id like m1"),
+      title: z.string(),
+      summary: z.string(),
+      units: z.array(
+        z.object({
+          id: z.string().describe("Short stable id like m1u1, unique across the curriculum"),
+          title: z.string(),
+          summary: z.string(),
+          objectives: z
+            .array(z.object({ id: z.string().describe("Unique id like m1u1o1"), text: z.string() }))
+            .describe("Concrete, checkable learning objectives (2-5)"),
+          prerequisites: z.array(z.string()).describe("Ids of units that must be completed first"),
+          estimatedMinutes: z.number().int(),
+          priority: z.enum(PRIORITIES),
+          alreadyKnown: z
+            .boolean()
+            .describe("True if placement shows the learner already holds this; it will be offered as a quick review only"),
+        }),
+      ),
+    }),
+  ),
+});
+export type Curriculum = z.infer<typeof CurriculumSchema>;
+export type Module = Curriculum["modules"][number];
+export type Unit = Module["units"][number];
+export type Objective = Unit["objectives"][number];
+
+// ---------- Progress (the learner's memory) ----------
+
+export type ObjectiveProgress = {
+  /** 0..1 estimate of how securely the learner holds this objective. */
+  mastery: number;
+  /** ISO timestamp of the last time this objective was taught or reviewed. */
+  lastReviewed: string | null;
+  /** ISO timestamp when this objective is next due for spaced review. */
+  nextReview: string | null;
+  /** Current spaced-repetition interval in days. */
+  intervalDays: number;
+};
+
+export type UnitStatus = "not_started" | "in_progress" | "completed" | "skipped";
+
+export type Progress = {
+  units: Record<string, { status: UnitStatus; sessions: number }>;
+  objectives: Record<string, ObjectiveProgress>;
+  totalMinutes: number;
+  updatedAt: string;
+};
+
+export type CourseStatus = "placement" | "planning" | "active" | "completed";
+
+export type Course = {
+  id: string;
+  learnerId: string;
+  request: CourseRequest;
+  status: CourseStatus;
+  createdAt: string;
+  updatedAt: string;
+};
+
+// ---------- Sessions ----------
+
+export type ChatTurn = { role: "user" | "assistant"; content: string; at: string };
+
+export type SessionKind = "learn" | "review";
+
+export type Session = {
+  id: string;
+  courseId: string;
+  unitId: string;
+  kind: SessionKind;
+  /** Objective ids in scope for this session. */
+  objectiveIds: string[];
+  turns: ChatTurn[];
+  startedAt: string;
+  endedAt: string | null;
+};
+
+/** Schema the model fills when reviewing a finished session. */
+export const SessionReviewSchema = z.object({
+  summary: z.string().describe("3-6 sentence summary of what was covered and how it went"),
+  objectives: z.array(
+    z.object({
+      id: z.string(),
+      mastery: z.number().describe("0 to 1: how securely the learner now holds this objective, judged from evidence"),
+      evidence: z.string().describe("One sentence citing what the learner said or did"),
+    }),
+  ),
+  unitComplete: z.boolean().describe("True only if every objective in the unit is held well enough to build on"),
+  strengths: z.array(z.string()),
+  misconceptions: z.array(z.string()).describe("Specific misunderstandings still present, empty if none"),
+  nextFocus: z.string().describe("What the next session should start with"),
+});
+export type SessionReview = z.infer<typeof SessionReviewSchema>;
+
+/** The learner profile is free-form Markdown that the tutor reads every session. */
+export type LearnerProfile = string;
