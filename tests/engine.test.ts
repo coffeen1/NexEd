@@ -10,6 +10,13 @@ import { repairCurriculum } from "../src/engine/validate";
 import { describeError } from "../src/server";
 import type { Curriculum } from "../src/engine/types";
 import { FileStorage } from "../src/storage/file-storage";
+import type { UnitCheck } from "../src/engine/types";
+
+/** Answers to a stored test-out check: the key, or a wrong option when `wrong`. */
+async function checkAnswers(storage: FileStorage, courseId: string, unitId: string, wrong = false) {
+  const check = (await storage.getDoc<UnitCheck>("local", courseId, `checks/${unitId}`))!;
+  return check.questions.map((q) => ({ questionId: q.id, choice: wrong ? (q.correctIndex + 1) % q.options.length : q.correctIndex }));
+}
 
 const unit = (id: string, prerequisites: string[] = [], priority: "core" | "important" | "optional" = "core", alreadyKnown = false) => ({
   id, title: id, summary: "", objectives: [{ id: `${id}o1`, text: "x" }], prerequisites, estimatedMinutes: 30, priority, alreadyKnown,
@@ -207,14 +214,15 @@ test("test-out grading needs 80% and every objective shown", async () => {
 test("test-out skips a unit and plan revision keeps progress", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
   try {
-    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const storage = new FileStorage(dir);
+    const nexed = new NexEd(storage, new FakeLLM());
     const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
     await nexed.buildCurriculum("local", course.id);
     const check = await nexed.startTestOut("local", course.id, "m1u1");
     assert.ok(!("correctIndex" in check.questions[0]), "answer key hidden");
-    const failed = await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 1 })));
+    const failed = await nexed.submitTestOut("local", course.id, "m1u1", await checkAnswers(storage, course.id, "m1u1", true));
     assert.equal(failed.passed, false);
-    const passed = await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 0 })));
+    const passed = await nexed.submitTestOut("local", course.id, "m1u1", await checkAnswers(storage, course.id, "m1u1"));
     assert.equal(passed.passed, true);
     let ov = await nexed.overview("local", course.id);
     assert.equal(ov.progress?.units.m1u1.status, "skipped");
@@ -274,8 +282,8 @@ test("every model call in the learning loop is metered into usage.json", async (
     for await (const _ of nexed.tutorReply("local", course.id, s.id, "hi")) void _;
     await nexed.endSession("local", course.id, s.id);
     const usage = (await nexed.overview("local", course.id)).plan!.usage;
-    assert.deepEqual(Object.fromEntries(Object.entries(usage.byPurpose).map(([k, v]) => [k, v!.calls])), { placement: 1, curriculum: 1, "lesson-plan": 2, tutor: 2, review: 1, profile: 1 });
-    assert.equal(Number(usage.totals.costUsd.toFixed(3)), 0.064);
+    assert.deepEqual(Object.fromEntries(Object.entries(usage.byPurpose).map(([k, v]) => [k, v!.calls])), { placement: 1, check: 1, curriculum: 1, "lesson-plan": 2, tutor: 2, review: 1, profile: 1 });
+    assert.equal(Number(usage.totals.costUsd.toFixed(3)), 0.072);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -302,12 +310,13 @@ test("practice picks weak, studied objectives and interleaves units", async () =
 test("a practice session updates objectives without changing unit status", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
   try {
-    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const storage = new FileStorage(dir);
+    const nexed = new NexEd(storage, new FakeLLM());
     const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
     await nexed.buildCurriculum("local", course.id);
     await assert.rejects(nexed.startSession("local", course.id, "practice", "practice"), /Finish at least one unit/);
-    const check = await nexed.startTestOut("local", course.id, "m1u1");
-    await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 0 })));
+    await nexed.startTestOut("local", course.id, "m1u1");
+    await nexed.submitTestOut("local", course.id, "m1u1", await checkAnswers(storage, course.id, "m1u1"));
     assert.equal((await nexed.overview("local", course.id)).plan?.practiceAvailable, true);
     const s = await nexed.startSession("local", course.id, "ignored", "practice");
     assert.equal(s.unitId, "practice");

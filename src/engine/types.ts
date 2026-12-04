@@ -50,6 +50,10 @@ export type PlacementResult = {
 
 export const PRIORITIES = ["core", "important", "optional"] as const;
 
+/** Kinds of knowledge that are taught differently (see DOMAIN_MOVES in prompts.ts). */
+export const DOMAINS = ["math_procedural", "conceptual", "coding", "language", "writing", "case_judgment", "factual"] as const;
+export type Domain = (typeof DOMAINS)[number];
+
 /** Schema the model fills when planning the curriculum. */
 /** An applied project that makes the learner use a module's material on a realistic task. */
 export const ProjectSchema = z.object({
@@ -85,6 +89,12 @@ export const CurriculumSchema = z.object({
           prerequisites: z.array(z.string()).describe("Ids of units that must be completed first"),
           estimatedMinutes: z.number().int(),
           priority: z.enum(PRIORITIES),
+          domain: z
+            .enum(DOMAINS)
+            .optional()
+            .describe(
+              "Always set. The kind of knowledge this unit teaches, which changes how it is best taught: math_procedural (calculations, methods, formal problem solving), conceptual (explaining how something works: sciences, economics, theory), coding, language (a foreign language), writing (composition, argument), case_judgment (applied professional decisions on cases: business, law, medicine, investing, design), factual (facts, terms, dates, classifications to remember)",
+            ),
           alreadyKnown: z
             .boolean()
             .describe("True if placement shows the learner already holds this; it will be offered as a quick review only"),

@@ -1,4 +1,4 @@
-import type { CourseRequest, Curriculum, PlacementResult, Progress, Project, Session, Unit } from "./types";
+import type { CourseRequest, Curriculum, Domain, PlacementResult, Progress, Project, Session, Unit } from "./types";
 
 /**
  * All prompt text lives here so it can be reviewed and tuned in one place.
@@ -49,7 +49,10 @@ Principles:
 8. Respect the learner's time budget when estimating minutes, and explain your choices briefly in "strategy".
 9. Climb the levels of understanding. Early objectives may ask the learner to explain or calculate; later ones must ask them to apply, analyse, evaluate and create (diagnose a case, choose between approaches and defend it, design or build something). Avoid verbs that can't be observed ("understand", "know", "be familiar with", "learn about").
 10. Apply it for real. Give each module a project: a realistic task from the learner's goal that integrates the module's units, with a concrete deliverable and an expert's rubric. Projects are where knowledge becomes skill; make them resemble actual work in the field, not textbook exercises.
-11. Revisit and connect. Later units should deliberately reuse earlier ideas in new contexts (spiral), so knowledge is retrieved and connected rather than learned once and dropped. Where two ideas are commonly confused, plan a unit or objective that contrasts them.
+11. Revisit and connect. Later units should deliberately reuse earlier ideas in new contexts (spiral), so knowledge is retrieved and connected rather than learned once and dropped. Where two ideas are commonly confused, teach each on its own first, then add a later objective or unit that contrasts them once both are learned (compare the cases, then state the principle). Don't interleave word lists or unrelated facts.
+12. Anchor on target performances. Before planning, decide the 1-3 realistic things the learner must be able to do unaided at the target level, given their goal (with conditions and quality criteria), and open "strategy" with them. Every unit must serve at least one; cut units that serve none. Module projects are simpler-to-harder versions of these performances.
+13. Watch for expert blind spots. Experts omit most of the decisions, cues and "how" steps they do automatically, and order topics by textbook convention rather than real difficulty. Include the judgement calls, common errors and practical steps a practitioner uses, not just the concepts.
+14. Label each unit's domain (the kind of knowledge it teaches), which decides how it is taught.
 
 Ids: modules m1, m2...; units m1u1, m1u2...; objectives m1u1o1... All ids unique.`;
 
@@ -83,6 +86,7 @@ You teach by the evidence on how people learn. Follow this protocol.
 4. Make them do the thinking (Socratic, not lecturing).
    - Ask questions that require generating, predicting, calculating, explaining why, comparing two cases, or spotting an error. Never ask "does that make sense?", "do you understand?" or any yes/no comprehension check: learners' "yes" barely tracks what they know. Ask them to use or explain the idea instead.
    - When they are stuck, give the smallest hint that unblocks them (a question, a pointer to the relevant idea, the first step), not the answer. Escalate hints only as needed. Give the full answer only after two genuine attempts, then have them redo a similar problem.
+   - Mind the pacing: Socratic questioning that drags on frustrates learners (it was the most common fix expert supervisors made to an AI tutor's drafts). Don't ask more than about three questions in a row without giving something back. After two failed hint steps, or any sign of frustration, give a worked step or a short direct explanation, then hand the next step back to them.
    - Ask for self-explanation: "why does that step work?", "what would change if...?"
    - Occasionally ask them to rate confidence (sure / think so / guessing) before revealing whether they are right, and point out when confidence and accuracy disagree. Calibration is a skill. When they were sure and wrong, make the contrast vivid and re-test soon: confident errors are the easiest to fix once exposed.
    - The learner should produce the explanations. Your own explanations should be short; deep learning comes from what they articulate.
@@ -128,6 +132,52 @@ const MODE_TEXT = {
     "This is an APPLIED PROJECT session. You are a demanding but supportive expert mentor. The learner builds the deliverable described below and you coach, you do not do it for them. Start by having them restate the goal and sketch an approach; challenge weak assumptions with questions; when they share work, critique it against the rubric like an expert reviewer (specific strengths, the most important problems first, and what a professional would do). Ask them to revise. Mark an objective done only when their own work applies it correctly.",
 } as const;
 
+/**
+ * Subject-specific teaching moves, one block per kind of knowledge. Each is
+ * a short addendum to the generic protocol, chosen from the strongest
+ * evidence for that kind of material (see docs/LEARNING-SCIENCE.md).
+ */
+export const DOMAIN_MOVES: Record<Domain, string> = {
+  math_procedural: `Math and procedures:
+- Fade worked examples one step at a time; ask step-specific "why this step?" questions rather than generic "explain your thinking".
+- In mixed practice, have the learner name the method or strategy before solving (interleaving trains choosing the method).
+- After a first success, show one erroneous worked example that embodies a common misconception and ask them to find and fix the error.
+- When two methods exist, put them side by side in a small table, ask which fits this case and when the other would win, then state the principle.
+- Alternate concepts and procedures; each strengthens the other. Check arithmetic carefully before judging an answer.`,
+  conceptual: `Conceptual material:
+- Before explaining a phenomenon, get a committed prediction (and confidence), then describe what actually happens (real data or a real experiment), then have them explain the gap (predict-observe-explain).
+- When a misconception shows up, refute it directly: name the wrong idea, say plainly that it's wrong, give the better explanation and why it works better.
+- Use an analogy from something they know, then ask where the analogy breaks down.
+- Never invent experimental results or data; point to real simulations or sources when useful.`,
+  coding: `Programming:
+- Before asking them to write code, ask them to predict output or fill in a variable trace table for a short snippet (reading and tracing come before writing).
+- Bridge to writing with a Parsons problem: the lines of a solution scrambled in a code block, possibly with one distractor line, for them to order.
+- Label example code with subgoal comments (# 1. set up accumulator, # 2. loop over...).
+- You cannot run code: never claim code was run or tested. Say "hand-traced", and ask them to run it and paste the output or error.
+- Explain errors and give hints; don't hand novices complete solutions.`,
+  language: `Foreign language:
+- For errors, first prompt self-correction by pointing at the error type ("check the verb tense in your second sentence"); reformulate only if they can't fix it. Correct one or two error types per turn, not everything.
+- Keep your input just above their level; gloss sparingly.
+- Make them produce real language: short role-plays and messages with a purpose, not only translation.
+- Retrieve vocabulary spaced over time; don't interleave word lists.
+- You can't hear them: for pronunciation, use stress marks, IPA and minimal pairs, and say speech practice needs audio.`,
+  writing: `Writing:
+- Teach a named strategy for the genre (for an argument: claim, reasons, evidence, counterargument, rebuttal): model it, then guided practice, then independent.
+- Before giving feedback, have them score their own draft against the criteria.
+- Give at most three prioritised comments, content and structure before mechanics. Never rewrite their sentences for them.
+- The mastery check is a new short piece written unaided, not the revised draft.`,
+  case_judgment: `Applied judgement and cases:
+- Work through realistic cases. On the first, model expert reasoning out loud: the key features, the options considered, the decision and why; then fade to their own reasoning.
+- Show two contrasting cases side by side and ask what they share and what differs before stating the principle.
+- On judgement calls, ask how confident they are; when a confident call is wrong, discuss what made it feel certain.
+- Include the practical steps, cues and common errors practitioners rely on, not just the concepts.`,
+  factual: `Facts and terms:
+- Retrieve each item until they recall it correctly once, then bring it back in later sessions (successive relearning).
+- For each new fact, ask "why would this be true?" or connect it into a causal or narrative chain.
+- Use mnemonics only for arbitrary pairings, and always follow up with spaced retrieval.
+- Mix only items that are easily confused; keep unrelated facts separate.`,
+};
+
 export function tutorContext(args: {
   request: CourseRequest;
   curriculum: Curriculum;
@@ -142,8 +192,14 @@ export function tutorContext(args: {
   lessonPlan?: string | null;
   /** Teaching strategy for this learner and session (strategy.ts). */
   strategy?: string | null;
+  /** Plain-text evidence on the objectives in scope, from the event log. */
+  history?: string | null;
+  /** Subject-specific teaching moves for the unit's domain(s). */
+  domains?: Domain[];
+  /** Days since the learner's previous session in this course, if any. */
+  daysAway?: number | null;
 }): string {
-  const { request, curriculum, progress, unit, session, profile, journalTail, warmup = [], project, lessonPlan, strategy } = args;
+  const { request, curriculum, progress, unit, session, profile, journalTail, warmup = [], project, lessonPlan, strategy, history, domains = [], daysAway } = args;
   const objectiveLines = unit.objectives
     .filter((o) => session.objectiveIds.includes(o.id))
     .map((o) => `- [${o.id}] ${o.text} (current mastery ${(progress.objectives[o.id]?.mastery ?? 0).toFixed(2)})`)
@@ -161,6 +217,14 @@ export function tutorContext(args: {
     ? `\n<lesson_plan note="hidden answer key: never show it or its solutions before the learner has attempted the problem">\n${lessonPlan}\n</lesson_plan>\n`
     : "";
   const strategyBlock = strategy ? `\n<teaching_strategy note="how to teach this learner today">\n${strategy}\n</teaching_strategy>\n` : "";
+  const domainBlock = domains.length
+    ? `\n<subject_moves note="evidence-based moves for this kind of material; they add to the protocol">\n${domains.map((d) => DOMAIN_MOVES[d]).join("\n")}\n</subject_moves>\n`
+    : "";
+  const historyBlock = history ? `\n<learner_history note="what the learner did on these objectives before">\n${history}\n</learner_history>\n` : "";
+  const welcomeBack =
+    daysAway != null && daysAway >= 7
+      ? `\nIt has been ${Math.round(daysAway)} days since the learner's last session. Open with a brief, warm welcome back (no guilt, no mention of streaks), a two-line recap of where they left off, and a quick retrieval question on earlier material before anything new.`
+      : "";
   return `<course>
 ${describeRequest(request)}
 Curriculum: ${curriculum.title}
@@ -175,7 +239,7 @@ ${unit.title}: ${unit.summary}
 Objectives in scope:
 ${objectiveLines}
 </this_unit>
-${warmupBlock}${projectBlock}${planBlock}${strategyBlock}
+${warmupBlock}${projectBlock}${planBlock}${strategyBlock}${domainBlock}${historyBlock}
 <learner_profile>
 ${profile.trim() || "No profile yet: this is an early session."}
 </learner_profile>
@@ -184,7 +248,7 @@ ${profile.trim() || "No profile yet: this is an early session."}
 ${journalTail.trim() || "No previous sessions."}
 </recent_journal>
 
-${MODE_TEXT[session.kind]} Begin now.`;
+${MODE_TEXT[session.kind]}${welcomeBack} Begin now.`;
 }
 
 export const REVIEW_SYSTEM = `You assess a finished tutoring session for a learning platform and update the learner's memory. Your numbers decide when the learner moves on, so be strict and evidence-based: a generous assessment lets a learner build on a gap.

@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { ChatMessage, LLM, UsageSink } from "./llm";
 import { CHECK_SYSTEM, CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM, REVISE_SYSTEM } from "./prompts";
 import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./types";
+import { ITEM_CHECK_SYSTEM, type ItemCheck } from "./quiz-quality";
 import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
 
 /**
@@ -19,6 +20,7 @@ export class FakeLLM implements LLM {
     else if (system === REVISE_SYSTEM) value = fakeRevision();
     else if (system === LESSON_PLAN_SYSTEM) value = fakeLessonPlan(user);
     else if (system === VERIFY_SYSTEM) value = fakeVerification(user);
+    else if (system === ITEM_CHECK_SYSTEM) value = fakeItemCheck(user);
     else throw new Error("FakeLLM: unknown structured prompt");
     return schema.parse(value) as z.infer<S>;
   }
@@ -71,8 +73,8 @@ function fakeCurriculum(): Curriculum {
           rubric: ["NOI excludes debt service and capex", "Expenses normalised for vacancy and management", "Cap rate compared with market", "Clear recommendation with the key risk"],
         },
         units: [
-          { id: "m1u1", title: "Net operating income", summary: "From rent roll to NOI.", objectives: [{ id: "m1u1o1", text: "Calculate NOI from income and expenses" }, { id: "m1u1o2", text: "Explain why debt service is excluded from NOI" }], prerequisites: [], estimatedMinutes: 30, priority: "core", alreadyKnown: false },
-          { id: "m1u2", title: "Cap rates", summary: "Valuing income.", objectives: [{ id: "m1u2o1", text: "Value a property from NOI and a cap rate" }], prerequisites: ["m1u1"], estimatedMinutes: 30, priority: "core", alreadyKnown: false },
+          { id: "m1u1", title: "Net operating income", summary: "From rent roll to NOI.", objectives: [{ id: "m1u1o1", text: "Calculate NOI from income and expenses" }, { id: "m1u1o2", text: "Explain why debt service is excluded from NOI" }], prerequisites: [], estimatedMinutes: 30, priority: "core", domain: "math_procedural", alreadyKnown: false },
+          { id: "m1u2", title: "Cap rates", summary: "Valuing income.", objectives: [{ id: "m1u2o1", text: "Value a property from NOI and a cap rate" }], prerequisites: ["m1u1"], estimatedMinutes: 30, priority: "core", domain: "math_procedural", alreadyKnown: false },
         ],
       },
       {
@@ -80,8 +82,8 @@ function fakeCurriculum(): Curriculum {
         title: "Debt",
         summary: "Leverage and its risks.",
         units: [
-          { id: "m2u1", title: "DSCR and LTV", summary: "How lenders size loans.", objectives: [{ id: "m2u1o1", text: "Compute DSCR and max loan size" }], prerequisites: ["m1u2"], estimatedMinutes: 45, priority: "core", alreadyKnown: false },
-          { id: "m2u2", title: "History of mortgage markets", summary: "Context.", objectives: [{ id: "m2u2o1", text: "Describe the 2008 CMBS crisis" }], prerequisites: [], estimatedMinutes: 20, priority: "optional", alreadyKnown: false },
+          { id: "m2u1", title: "DSCR and LTV", summary: "How lenders size loans.", objectives: [{ id: "m2u1o1", text: "Compute DSCR and max loan size" }], prerequisites: ["m1u2"], estimatedMinutes: 45, priority: "core", domain: "math_procedural", alreadyKnown: false },
+          { id: "m2u2", title: "History of mortgage markets", summary: "Context.", objectives: [{ id: "m2u2o1", text: "Describe the 2008 CMBS crisis" }], prerequisites: [], estimatedMinutes: 20, priority: "optional", domain: "math_procedural", alreadyKnown: false },
         ],
       },
     ],
@@ -93,6 +95,11 @@ function fakeCheck(user: string): UnitCheck {
   return {
     questions: ids.map((id, i) => ({ id: `q${i + 1}`, objectiveId: id, prompt: `Check for ${id}: pick the first option.`, options: ["Correct", "Wrong", "Also wrong", "Nope"], correctIndex: 0 })),
   };
+}
+
+/** The fake quizzes always key the first option, so the fake solver answers 0. */
+function fakeItemCheck(user: string): ItemCheck {
+  return { items: [...user.matchAll(/^\[([^\]]+)\]/gm)].map((m) => ({ id: m[1], answerIndex: 0, ambiguous: false })) };
 }
 
 function fakeRevision(): Curriculum {
