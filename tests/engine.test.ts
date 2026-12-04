@@ -40,7 +40,7 @@ test("prerequisites gate units", () => {
   assert.equal(nextUnit(curriculum, p)?.id, "m1u4");
 });
 
-const ev = (id: string, mastery: number, correctUnaided: number, correctWithHelp = 0, incorrect = 0, transfer = false) => ({ id, mastery, correctUnaided, correctWithHelp, incorrect, hintsUsed: correctWithHelp, confidentErrors: 0, transfer, graderConfidence: 0.9, evidence: "" });
+const ev = (id: string, mastery: number, correctUnaided: number, correctWithHelp = 0, incorrect = 0, transfer = false) => ({ id, mastery, correctUnaided, correctWithHelp, incorrect, hintsUsed: correctWithHelp, confidentErrors: 0, transfer, graderConfidence: 0.9, evidence: "", unaidedQuotes: [] as string[] });
 const review = (objectives: ReturnType<typeof ev>[], unitComplete = false) => ({ summary: "", objectives, unitComplete, calibration: "not observed", affect: "engaged" as const, strengths: [], misconceptions: [], nextFocus: "" });
 const DAY = 86400000;
 
@@ -122,6 +122,7 @@ test("full loop writes the memory folder", async () => {
     for await (const c of nexed.tutorReply("local", course.id, s.id, null)) opening += c;
     assert.match(opening, /net operating income/);
     for await (const _ of nexed.tutorReply("local", course.id, s.id, "$75,000")) void _;
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, "$1.25M at a 6% cap rate")) void _;
     await nexed.buildCurriculum("local", course.id); // idempotent: must not reset progress
     const { review } = await nexed.endSession("local", course.id, s.id);
     assert.ok(review);
@@ -188,6 +189,7 @@ test("unfinished sessions resume, and abandoned ones are saved automatically", a
     const s = await nexed.startSession("local", course.id, "m1u1", "learn");
     for await (const _ of nexed.tutorReply("local", course.id, s.id, null)) void _;
     for await (const _ of nexed.tutorReply("local", course.id, s.id, "$75,000")) void _;
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, "$1.25M at a 6% cap rate")) void _;
     const view = await nexed.sessionView("local", course.id, s.id);
     assert.deepEqual(view.demonstrated, ["m1u1o1"]);
     assert.equal((await nexed.startSession("local", course.id, "m1u1", "learn")).id, s.id, "resumes open session");
@@ -325,6 +327,7 @@ test("a practice session updates objectives without changing unit status", async
     assert.match(view.objectives[0].text, /from: Net operating income/);
     for await (const _ of nexed.tutorReply("local", course.id, s.id, null)) void _;
     for await (const _ of nexed.tutorReply("local", course.id, s.id, "answer")) void _;
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, "second answer")) void _;
     const { review } = await nexed.endSession("local", course.id, s.id);
     assert.ok(review);
     const ov = await nexed.overview("local", course.id);

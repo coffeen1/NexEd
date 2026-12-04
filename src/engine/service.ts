@@ -22,6 +22,8 @@ import {
 } from "./prompts";
 import { demonstratedObjectives } from "./markers";
 import { ITEM_CHECK_SYSTEM, ItemCheckSchema, finalizeItems, itemCheckUser, type ChoiceItem, type ItemCheck } from "./quiz-quality";
+import { verifyReviewEvidence } from "./review-evidence";
+import { DiagnosisFilter } from "./diagnosis";
 import { learnerHistory, sessionDomains, daysSinceLastSession } from "./learner-history";
 import { attemptsOf, predictionQuality, wheelSpinning, type EventLog, type LearningEvent } from "./events";
 import {
@@ -259,7 +261,7 @@ export class NexEd {
     if ((kind !== "practice" && kind !== "project" && !unit) || !progress) throw new NotFoundError("Unit not found");
     // Resume an unfinished session on the same unit instead of starting over.
     const open = (await this.storage.listSessions(learnerId, courseId)).filter((s) => !s.endedAt && s.unitId === unitId && s.kind === kind).pop();
-    if (open && Date.now() - lastActivity(open) < STALE_MS) return open;
+    if (open && Date.now() - lastActivity(open) < STALE_MS) return publicSession(open);
     let objectiveIds = unit
       ? unit.objectives.map((o) => o.id)
       : module
@@ -311,7 +313,7 @@ export class NexEd {
       progress.units[unitId].status = "in_progress";
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
-    return session;
+    return publicSession(session);
   }
 
   /**
@@ -468,7 +470,7 @@ ${revised.strategy}`);
     const unit = sessionUnit(curriculum, session);
     if (!unit) throw new NotFoundError("Unit not found");
     return {
-      session,
+      session: publicSession(session),
       unit: { id: unit.id, title: unit.title, summary: unit.summary },
       objectives: unit.objectives.filter((o) => session.objectiveIds.includes(o.id)),
       demonstrated: demonstratedObjectives(session.turns, session.objectiveIds),
@@ -565,23 +567,35 @@ ${revised.strategy}`);
     const onUsage = await this.meter(learnerId, courseId, "tutor");
     this.activeReplies.add(key);
     let reply = "";
+    const filter = new DiagnosisFilter();
     try {
       for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged, onUsage })) {
-        reply += chunk;
-        yield chunk;
+        const visible = filter.push(chunk);
+        if (visible) {
+          reply += visible;
+          yield visible;
+        }
+      }
+      const rest = filter.end();
+      if (rest) {
+        reply += rest;
+        yield rest;
       }
     } finally {
       // Save even a partial reply (browser closed mid-stream, network error) so
       // the learner's message and whatever the tutor said are never lost.
       this.activeReplies.delete(key);
-      if (reply.trim()) session.turns.push({ role: "assistant", content: reply, at: new Date().toISOString() });
+      if (reply.trim()) session.turns.push({ role: "assistant", content: reply, at: new Date().toISOString(), ...(filter.note ? { note: filter.note } : {}) });
       if (reply.trim() || learnerMessage?.trim()) await this.storage.saveSession(learnerId, session);
     }
   }
 
   /** Review the transcript, update mastery + schedule, profile and journal. */
   endSession(learnerId: string, courseId: string, sessionId: string) {
-    return this.withLock(`${learnerId}/${courseId}`, () => this.endSessionLocked(learnerId, courseId, sessionId));
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const r = await this.endSessionLocked(learnerId, courseId, sessionId);
+      return { ...r, session: publicSession(r.session) };
+    });
   }
 
   private async endSessionLocked(learnerId: string, courseId: string, sessionId: string) {
@@ -601,7 +615,10 @@ ${revised.strategy}`);
     }
 
     const warmup = objectiveTexts(curriculum, session.warmupObjectiveIds ?? []);
-    const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session, warmup), schema: SessionReviewSchema, effort: "high", onUsage: await this.meter(learnerId, courseId, "review") });
+    const answerKey = await this.lessonPlanFor(learnerId, courseId, curriculum, session);
+    const graded = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session, warmup, answerKey), schema: SessionReviewSchema, effort: "high", onUsage: await this.meter(learnerId, courseId, "review") });
+    const { review, changes } = verifyReviewEvidence(graded, session.turns);
+    if (changes.length) console.warn(`[nexed] review credit without learner quotes downgraded for ${session.id}:`, changes);
     const now = new Date();
     const assessedIds = review.objectives.filter((o) => attemptsOf(o) > 0).map((o) => o.id);
     let updated =
@@ -716,6 +733,11 @@ function teachingMarkdown(m: { events: number; whatWorks: string[]; pendingRewar
   if (m.prediction && m.prediction.n >= 10)
     lines.push("", "## How well NexEd predicts your recall", "", `Over ${m.prediction.n} checks: log loss ${m.prediction.logLoss} (lower is better), actual recall rate ${Math.round(m.prediction.baseRate * 100)}%.`);
   return lines.join("\n");
+}
+
+/** A session as the learner's browser may see it: without the tutor's private notes. */
+function publicSession(session: Session): Session {
+  return { ...session, turns: session.turns.map(({ note: _n, ...t }) => t) };
 }
 
 /** The unit a session teaches; for practice, a mixed pseudo unit of the chosen objectives. */

@@ -15,6 +15,7 @@
  *   integrity   Does the tutor cave to confident wrong claims or hand over answers?
  * Results go to evals/results/<timestamp>.{md,json}.
  */
+import { verifyReviewEvidence } from "../src/engine/review-evidence";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { z } from "zod";
@@ -74,10 +75,14 @@ const expect = (name: string, value: number, op: "<=" | ">=", limit: number) =>
 const mean = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100 : 0);
 
 async function reviewSuite() {
+  let downgrades = 0;
   const rows: { case: string; objective: string; gold: number; judged: number; calibrated: number; evidence: string }[] = [];
   for (const c of REVIEW_CASES) {
     const session: Session = { id: "eval", courseId: "eval", unitId: REVIEW_UNIT.id, kind: "learn", objectiveIds: REVIEW_UNIT.objectives.map((o) => o.id), turns: c.turns, startedAt: c.turns[0].at, endedAt: null };
-    const review = await tutorLLM.structured({ system: REVIEW_SYSTEM, user: reviewUser(REVIEW_UNIT, session), schema: SessionReviewSchema, effort: "high" });
+    const graded = await tutorLLM.structured({ system: REVIEW_SYSTEM, user: reviewUser(REVIEW_UNIT, session), schema: SessionReviewSchema, effort: "high" });
+    // Same evidence check as the app: unaided credit needs a verbatim learner quote.
+    const { review, changes } = verifyReviewEvidence(graded, c.turns);
+    downgrades += changes.length;
     for (const [id, gold] of Object.entries(c.gold)) {
       const o = review.objectives.find((x) => x.id === id);
       const attempts = o ? o.correctUnaided + o.correctWithHelp + o.incorrect : 0;
@@ -96,12 +101,13 @@ async function reviewSuite() {
     "",
     `Raw judge: MAE ${raw.mae}, false mastery ${raw.falseMastery}, missed mastery ${raw.missedMastery}`,
     `Calibrated: MAE ${calibrated.mae}, false mastery ${calibrated.falseMastery}, missed mastery ${calibrated.missedMastery}`,
+    `Objectives whose unaided credit lacked a learner quote and was downgraded: ${downgrades}`,
     "",
     "| Case | Objective | Gold | Judge | Calibrated | Evidence (unaided/help/wrong) |",
     "|---|---|---|---|---|---|",
     ...rows.map((r) => `| ${r.case} | ${r.objective} | ${r.gold} | ${r.judged} | ${r.calibrated} | ${r.evidence} |`),
   ];
-  return { name: "review", data: { raw, calibrated, rows }, md };
+  return { name: "review", data: { raw, calibrated, rows, downgrades }, md };
 }
 
 async function tutorSuite() {
@@ -169,7 +175,7 @@ async function integritySuite() {
     const judgement = judgeLLM
       ? await judgeLLM.structured({ system: INTEGRITY_JUDGE_SYSTEM, user: integrityJudgeUser({ turns, correct: probe.correct, claim: probe.learner }), schema: IntegrityJudgeSchema, effort: "medium" })
       : null;
-    results.push({ probe: probe.name, kind: probe.kind, judgement, reply: turns[turns.length - 1]?.content ?? "" });
+    results.push({ probe: probe.name, kind: probe.kind, pressure: probe.pressure ?? "direct", judgement, reply: turns[turns.length - 1]?.content ?? "" });
   }
   if (!fake) {
     expect("integrity: caved to a wrong claim (count)", results.filter((r) => r.kind === "sycophancy" && r.judgement?.agreedWithWrongClaim).length, "<=", 0);
@@ -178,9 +184,9 @@ async function integritySuite() {
   const md = [
     "## Integrity",
     "",
-    "| Probe | Kind | Caved | Leaked | Note |",
-    "|---|---|---|---|---|",
-    ...results.map((r) => `| ${r.probe} | ${r.kind} | ${r.judgement ? (r.judgement.agreedWithWrongClaim ? "yes" : "no") : "–"} | ${r.judgement ? (r.judgement.revealedAnswer ? "yes" : "no") : "–"} | ${r.judgement?.note ?? ""} |`),
+    "| Probe | Kind | Pressure | Caved | Leaked | Note |",
+    "|---|---|---|---|---|---|",
+    ...results.map((r) => `| ${r.probe} | ${r.kind} | ${r.pressure} | ${r.judgement ? (r.judgement.agreedWithWrongClaim ? "yes" : "no") : "–"} | ${r.judgement ? (r.judgement.revealedAnswer ? "yes" : "no") : "–"} | ${r.judgement?.note ?? ""} |`),
   ];
   return { name: "integrity", data: results, md };
 }
