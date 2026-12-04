@@ -153,7 +153,13 @@ export type Course = {
 
 // ---------- Sessions ----------
 
-export type ChatTurn = { role: "user" | "assistant"; content: string; at: string };
+export type ChatTurn = {
+  role: "user" | "assistant";
+  content: string;
+  at: string;
+  /** The tutor's private diagnosis before this reply (diagnosis.ts); never shown to the learner. */
+  note?: string;
+};
 
 export type SessionKind = "learn" | "review" | "practice" | "project";
 
@@ -194,6 +200,11 @@ export const SessionReviewSchema = z.object({
       transfer: z.boolean().describe("True only if the learner applied it correctly and unaided to a new case they had not seen worked"),
       graderConfidence: z.number().describe("0 to 1: how confident you are in these counts, lower when the transcript is ambiguous"),
       evidence: z.string().describe("One sentence citing what the learner said or did"),
+      unaidedQuotes: z
+        .array(z.string())
+        .describe(
+          "For each answer counted in correctUnaided (and the transfer answer, if any): a short verbatim excerpt (under 25 words) of the learner's own message, copied exactly. Empty if none. Never quote the tutor.",
+        ),
     }),
   ),
   unitComplete: z.boolean().describe("True only if every objective in the unit is held well enough to build on"),

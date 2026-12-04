@@ -126,8 +126,22 @@ function applyAssessments(next: Progress, review: SessionReview, valid: Set<stri
     const attempts = evidence.correctUnaided + evidence.correctWithHelp + evidence.incorrect;
     if (attempts === 0) continue; // the learner was only told: nothing was measured
     const mastery = calibrateMastery(o.mastery, evidence, prev.lastReviewed ? prev.mastery : null);
-    next.objectives[o.id] = updateMemory(prev, mastery, now, evidence.transfer);
+    next.objectives[o.id] = recheckConfidentErrors(updateMemory(prev, mastery, now, evidence.transfer), o.confidentErrors ?? 0, now);
   }
+}
+
+/**
+ * Errors made with high confidence are corrected readily once exposed (the
+ * hypercorrection effect), but the old answer tends to return after about a
+ * week (Butler, Fazio & Marsh 2011). So an objective with a confident error
+ * is re-checked within CONFIDENT_ERROR_RECHECK_DAYS, whatever FSRS says.
+ */
+export const CONFIDENT_ERROR_RECHECK_DAYS = 2;
+export function recheckConfidentErrors(p: ObjectiveProgress, confidentErrors: number, now: Date): ObjectiveProgress {
+  if (confidentErrors <= 0) return p;
+  const soon = now.getTime() + CONFIDENT_ERROR_RECHECK_DAYS * 86_400_000;
+  if (p.nextReview && Date.parse(p.nextReview) <= soon) return p;
+  return { ...p, nextReview: new Date(soon).toISOString(), intervalDays: Math.min(p.intervalDays, CONFIDENT_ERROR_RECHECK_DAYS) };
 }
 
 /** Apply a finished session's review to progress. Returns a new object. */

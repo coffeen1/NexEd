@@ -12,6 +12,7 @@ async function finishUnit(app: NexEd, courseId: string, unitId: string) {
   const s = await app.startSession("u", courseId, unitId, "learn");
   for await (const _ of app.tutorReply("u", courseId, s.id, null));
   for await (const _ of app.tutorReply("u", courseId, s.id, "75000"));
+  for await (const _ of app.tutorReply("u", courseId, s.id, "1.25 million at a 6% cap"));
   await app.endSession("u", courseId, s.id);
   return s;
 }
