@@ -13,6 +13,7 @@ import {
   reviewUser,
   tutorContext,
 } from "./prompts";
+import { repairCurriculum } from "./validate";
 import { applyReview, courseStats, dueReviews, findUnit, gradePlacement, initialProgress, nextUnit } from "./scheduler";
 import {
   CurriculumSchema,
@@ -26,6 +27,8 @@ import {
 } from "./types";
 
 export class NotFoundError extends Error {}
+/** The request conflicts with work already in progress (e.g. two replies at once). */
+export class ConflictError extends Error {}
 
 const shortId = () => randomUUID().replace(/-/g, "").slice(0, 12);
 
@@ -34,6 +37,21 @@ const shortId = () => randomUUID().replace(/-/g, "").slice(0, 12);
  *   createCourse → (placement) → buildCurriculum → startSession ⇄ tutorReply → endSession
  */
 export class NexEd {
+  private locks = new Map<string, Promise<unknown>>();
+  private activeReplies = new Set<string>();
+
+  /** Serialise writes per course so concurrent requests can't clobber each other's files. */
+  private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tail = run.catch(() => undefined);
+    this.locks.set(key, tail);
+    void tail.then(() => {
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    });
+    return run;
+  }
+
   constructor(
     private readonly storage: Storage,
     private readonly llm: LLM,
@@ -62,7 +80,11 @@ export class NexEd {
     return course;
   }
 
-  async submitPlacement(learnerId: string, courseId: string, answers: PlacementAnswer[]) {
+  submitPlacement(learnerId: string, courseId: string, answers: PlacementAnswer[]) {
+    return this.withLock(`${learnerId}/${courseId}`, () => this.submitPlacementLocked(learnerId, courseId, answers));
+  }
+
+  private async submitPlacementLocked(learnerId: string, courseId: string, answers: PlacementAnswer[]) {
     const placement = await this.storage.getPlacement(learnerId, courseId);
     if (!placement) throw new NotFoundError("No placement quiz for this course");
     const results = gradePlacement(placement.quiz, answers);
@@ -72,8 +94,15 @@ export class NexEd {
     return results;
   }
 
-  async buildCurriculum(learnerId: string, courseId: string) {
+  buildCurriculum(learnerId: string, courseId: string) {
+    return this.withLock(`${learnerId}/${courseId}`, () => this.buildCurriculumLocked(learnerId, courseId));
+  }
+
+  private async buildCurriculumLocked(learnerId: string, courseId: string) {
     const course = await this.mustCourse(learnerId, courseId);
+    // Idempotent: a double click or retry after success returns the existing plan.
+    const existing = await this.storage.getCurriculum(learnerId, courseId);
+    if (existing && course.status !== "planning" && course.status !== "placement") return existing;
     const placement = await this.storage.getPlacement(learnerId, courseId);
     const curriculum = await this.llm.structured({
       system: CURRICULUM_SYSTEM,
@@ -81,7 +110,8 @@ export class NexEd {
       schema: CurriculumSchema,
       effort: "high",
     });
-    sanitizeCurriculum(curriculum);
+    const { repairs } = repairCurriculum(curriculum);
+    if (repairs.length) console.warn(`[nexed] repaired curriculum for ${courseId}:`, repairs);
     await this.storage.saveCurriculum(learnerId, courseId, curriculum);
     await this.storage.saveProgress(learnerId, courseId, initialProgress(curriculum));
     await this.storage.saveProfile(
@@ -175,17 +205,31 @@ export class NexEd {
     // The API requires alternating roles; merge the context with the first learner turn if needed.
     const merged = mergeConsecutive(messages);
 
+    const key = `${learnerId}/${courseId}/${sessionId}`;
+    if (this.activeReplies.has(key)) throw new ConflictError("The tutor is still answering your last message.");
+    this.activeReplies.add(key);
     let reply = "";
-    for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged })) {
-      reply += chunk;
-      yield chunk;
+    try {
+      for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged })) {
+        reply += chunk;
+        yield chunk;
+      }
+    } finally {
+      // Save even a partial reply (browser closed mid-stream, network error) so
+      // the learner's message and whatever the tutor said are never lost.
+      this.activeReplies.delete(key);
+      if (reply.trim()) session.turns.push({ role: "assistant", content: reply, at: new Date().toISOString() });
+      if (reply.trim() || learnerMessage?.trim()) await this.storage.saveSession(learnerId, session);
     }
-    session.turns.push({ role: "assistant", content: reply, at: new Date().toISOString() });
-    await this.storage.saveSession(learnerId, session);
   }
 
   /** Review the transcript, update mastery + schedule, profile and journal. */
-  async endSession(learnerId: string, courseId: string, sessionId: string) {
+  endSession(learnerId: string, courseId: string, sessionId: string) {
+    return this.withLock(`${learnerId}/${courseId}`, () => this.endSessionLocked(learnerId, courseId, sessionId));
+  }
+
+  private async endSessionLocked(learnerId: string, courseId: string, sessionId: string) {
+    if (this.activeReplies.has(`${learnerId}/${courseId}/${sessionId}`)) throw new ConflictError("Wait for the tutor to finish replying, then end the session.");
     const session = await this.getSession(learnerId, courseId, sessionId);
     if (session.endedAt) return { session, review: null };
     const curriculum = await this.mustCurriculum(learnerId, courseId);
@@ -237,15 +281,4 @@ function mergeConsecutive(messages: { role: "user" | "assistant"; content: strin
     else out.push({ ...m });
   }
   return out;
-}
-
-/** Drop dangling prerequisite ids and self/forward references the model may emit. */
-export function sanitizeCurriculum(c: { modules: { units: { id: string; prerequisites: string[] }[] }[] }) {
-  const seen = new Set<string>();
-  for (const m of c.modules) {
-    for (const u of m.units) {
-      u.prerequisites = [...new Set(u.prerequisites)].filter((p) => seen.has(p));
-      seen.add(u.id);
-    }
-  }
 }
