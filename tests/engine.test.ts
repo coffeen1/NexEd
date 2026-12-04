@@ -33,17 +33,39 @@ test("prerequisites gate units", () => {
   assert.equal(nextUnit(curriculum, p)?.id, "m1u4");
 });
 
-test("review completes unit and schedules spaced repetition", () => {
+const ev = (id: string, mastery: number, correctUnaided: number, correctWithHelp = 0, incorrect = 0, transfer = false) => ({ id, mastery, correctUnaided, correctWithHelp, incorrect, transfer, evidence: "" });
+const review = (objectives: ReturnType<typeof ev>[], unitComplete = false) => ({ summary: "", objectives, unitComplete, calibration: "not observed", strengths: [], misconceptions: [], nextFocus: "" });
+const DAY = 86400000;
+
+test("review completes unit on calibrated evidence and schedules spaced repetition", () => {
   const now = new Date("2026-01-01T00:00:00Z");
   const p = initialProgress(curriculum, now);
-  const next = applyReview(p, curriculum, "m1u3", { summary: "", objectives: [{ id: "m1u3o1", mastery: 0.9, evidence: "" }, { id: "bogus", mastery: 1, evidence: "" }], unitComplete: false, strengths: [], misconceptions: [], nextFocus: "" }, 30, now);
+  const next = applyReview(p, curriculum, "m1u3", review([ev("m1u3o1", 0.95, 3, 0, 0, true), ev("bogus", 1, 3)]), 30, now);
   assert.equal(next.units.m1u3.status, "completed");
   assert.equal(next.objectives.bogus, undefined);
-  assert.equal(next.objectives.m1u3o1.nextReview, "2026-01-02T00:00:00.000Z");
-  assert.equal(dueReviews(curriculum, next, new Date("2026-01-03T00:00:00Z")).some((d) => d.unit.id === "m1u3"), true);
-  const again = scheduleObjective(next.objectives.m1u3o1, 0.9, new Date("2026-01-02T00:00:00Z"));
-  assert.equal(again.intervalDays, 2.5);
-  assert.equal(scheduleObjective(again, 0.3).intervalDays, 1);
+  const first = next.objectives.m1u3o1;
+  const firstGap = (new Date(first.nextReview!).getTime() - now.getTime()) / DAY;
+  assert.ok(firstGap >= 1 && firstGap <= 5, `first review in ${firstGap} days`);
+  assert.equal(dueReviews(curriculum, next, new Date(now.getTime() + 6 * DAY)).some((d) => d.unit.id === "m1u3"), true);
+  // A successful review on time grows the interval; forgetting shrinks it.
+  const again = scheduleObjective(first, 0.9, new Date(first.nextReview!));
+  assert.ok(again.intervalDays > first.intervalDays * 1.5, `${again.intervalDays} vs ${first.intervalDays}`);
+  const forgot = scheduleObjective(again, 0.3, new Date(again.nextReview!));
+  assert.ok(forgot.intervalDays <= 1);
+  assert.equal(forgot.lapses, 1);
+});
+
+test("mastery gate: the reviewer's unitComplete is not enough without unaided evidence", () => {
+  const now = new Date("2026-01-01T00:00:00Z");
+  const p = initialProgress(curriculum, now);
+  // Only got it right with hints: progress, not mastery.
+  const hinted = applyReview(p, curriculum, "m1u3", review([ev("m1u3o1", 0.9, 0, 3)], true), 30, now);
+  assert.equal(hinted.units.m1u3.status, "in_progress");
+  assert.ok(hinted.objectives.m1u3o1.mastery < 0.8);
+  // Only told, never asked: nothing measured, nothing changes.
+  const told = applyReview(p, curriculum, "m1u3", review([ev("m1u3o1", 0.8, 0)], true), 30, now);
+  assert.equal(told.objectives.m1u3o1.mastery, 0);
+  assert.equal(told.units.m1u3.status, "in_progress");
 });
 
 test("placement grading treats null as unknown", () => {
@@ -298,7 +320,7 @@ test("a practice session updates objectives without changing unit status", async
     assert.ok(review);
     const ov = await nexed.overview("local", course.id);
     assert.equal(ov.progress?.units.m1u1.status, "skipped", "unit status unchanged");
-    assert.equal(ov.progress?.objectives.m1u1o1.mastery, 0.85);
+    assert.ok(ov.progress!.objectives.m1u1o1.mastery >= 0.8);
     assert.equal(ov.progress?.units.practice, undefined);
   } finally {
     await rm(dir, { recursive: true, force: true });

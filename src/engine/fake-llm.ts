@@ -61,6 +61,12 @@ function fakeCurriculum(): Curriculum {
         id: "m1",
         title: "Cash flow foundations",
         summary: "How a property makes money.",
+        project: {
+          title: "Underwrite a small apartment building",
+          brief: "A broker sends you a 12-unit building listed at $1.8M with a rent roll and last year's expenses. Decide whether it's worth the price.",
+          deliverable: "A one-page underwriting memo with NOI, implied cap rate and a recommendation.",
+          rubric: ["NOI excludes debt service and capex", "Expenses normalised for vacancy and management", "Cap rate compared with market", "Clear recommendation with the key risk"],
+        },
         units: [
           { id: "m1u1", title: "Net operating income", summary: "From rent roll to NOI.", objectives: [{ id: "m1u1o1", text: "Calculate NOI from income and expenses" }, { id: "m1u1o2", text: "Explain why debt service is excluded from NOI" }], prerequisites: [], estimatedMinutes: 30, priority: "core", alreadyKnown: false },
           { id: "m1u2", title: "Cap rates", summary: "Valuing income.", objectives: [{ id: "m1u2o1", text: "Value a property from NOI and a cap rate" }], prerequisites: ["m1u1"], estimatedMinutes: 30, priority: "core", alreadyKnown: false },
@@ -97,8 +103,9 @@ function fakeReview(user: string): SessionReview {
   const ids = [...user.matchAll(/\[(m\d+u\d+o\d+)\]/g)].map((m) => m[1]);
   return {
     summary: "Covered the unit's core idea with a worked example; the learner answered correctly.",
-    objectives: [...new Set(ids)].map((id) => ({ id, mastery: 0.85, evidence: "Answered the worked example correctly." })),
+    objectives: [...new Set(ids)].map((id) => ({ id, mastery: 0.85, correctUnaided: 2, correctWithHelp: 0, incorrect: 0, transfer: false, evidence: "Answered the worked example correctly." })),
     unitComplete: true,
+    calibration: "not observed",
     strengths: ["Quick with arithmetic"],
     misconceptions: [],
     nextFocus: "Move on to the next unit.",

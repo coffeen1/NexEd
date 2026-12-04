@@ -18,6 +18,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Eval smoke test (fake model)
+        run: npm run eval -- --fake --strict
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"

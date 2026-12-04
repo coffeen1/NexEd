@@ -7,9 +7,11 @@ You tell NexEd a topic, your current level and the level you want to reach. It:
 1. **Measures** what you already know with a short placement quiz.
 2. **Plans** a full curriculum: modules, units and concrete objectives, ordered by dependency, with what you already know cut out and the highest-leverage material first.
 3. **Remembers** you in a per-course memory folder: mastery of every objective, a spaced-review schedule, a learner profile and a journal of every session.
-4. **Teaches** you through it one unit at a time with an AI tutor that explains in small steps, makes you answer, and repairs misconceptions before moving on.
+4. **Teaches** you through it one unit at a time with an AI tutor built on learning science: retrieval warm-ups, worked then faded examples, Socratic questions with minimal hints, misconception repair, and an unaided transfer problem before anything counts as mastered.
 5. **Reviews** what you learned on a spaced schedule so it sticks, and offers **mixed practice**: varied problems across units you have studied, weakest areas first.
-6. **Adapts**: test out of any unit you already know, or tell it how to change the plan ("more on taxes", "too basic") and it rewrites the curriculum while keeping your progress.
+6. **Applies** each module in a realistic project with a deliverable and an expert rubric, coached like a mentor would.
+7. **Measures honestly**: mastery is calibrated from counted evidence (being told earns nothing, hints earn partial credit), and reviews follow a forgetting-curve model so they land just before you'd forget.
+8. **Adapts**: test out of any unit you already know, or tell it how to change the plan ("more on taxes", "too basic") and it rewrites the curriculum while keeping your progress.
 
 ## Quick start
 
@@ -38,6 +40,7 @@ NEXED_FAKE_LLM=1 npm run dev
 Checks:
 
 ```bash
+npm run eval      # tutoring-quality evals against the real model (see docs/LEARNING-SCIENCE.md)
 npm test          # engine + full learning loop against a fake model
 npm run typecheck
 npm run build
@@ -53,7 +56,7 @@ data/learners/<learner>/courses/<course>/
   placement.json    the placement quiz and how you did
   curriculum.json   the plan (machine readable)
   curriculum.md     the plan (human readable)
-  progress.json     mastery (0–1) + next review date for every objective
+  progress.json     mastery (0–1), memory stability and next review date for every objective
   profile.md        how you learn, strengths, misconceptions (AI-maintained)
   journal.md        one entry per session: what was covered, evidence, what's next
   sessions/*.json   full tutoring transcripts
@@ -66,12 +69,15 @@ You can also read the profile, journal and plan in the app from a course's **Mem
 
 ## How it works
 
+See [docs/LEARNING-SCIENCE.md](docs/LEARNING-SCIENCE.md) for the teaching method and how it is measured, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the code layout and the plan for a hosted service (accounts, database, payments).
+
 ```
 app/                     Next.js UI and API routes (thin)
 src/server.ts            composition root: storage + model + learner identity
 src/engine/
   service.ts             the learning loop: create → placement → plan → session ⇄ tutor → review
-  scheduler.ts           pure logic: next unit, prerequisites, spaced repetition, progress updates
+  scheduler.ts           pure logic: next unit, prerequisites, warm-ups, practice, progress updates
+  memory-model.ts        pure logic: forgetting curve, review scheduling, calibrated mastery
   prompts.ts             every prompt in one place
   llm.ts                 model port + Anthropic implementation (Claude, structured outputs, streaming)
   fake-llm.ts            offline model for tests and demos

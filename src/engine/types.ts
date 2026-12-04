@@ -50,6 +50,15 @@ export type PlacementResult = {
 export const PRIORITIES = ["core", "important", "optional"] as const;
 
 /** Schema the model fills when planning the curriculum. */
+/** An applied project that makes the learner use a module's material on a realistic task. */
+export const ProjectSchema = z.object({
+  title: z.string(),
+  brief: z.string().describe("The realistic scenario and task, 2-4 sentences, tied to the learner's goal"),
+  deliverable: z.string().describe("What the learner produces (a model, memo, program, analysis, design...)"),
+  rubric: z.array(z.string()).describe("3-6 concrete criteria an expert would use to judge the deliverable"),
+});
+export type Project = z.infer<typeof ProjectSchema>;
+
 export const CurriculumSchema = z.object({
   title: z.string(),
   summary: z.string().describe("2-3 sentences: what the learner will be able to do at the end"),
@@ -61,6 +70,9 @@ export const CurriculumSchema = z.object({
       id: z.string().describe("Short stable id like m1"),
       title: z.string(),
       summary: z.string(),
+      project: ProjectSchema.optional().describe(
+        "Applied capstone for this module that integrates its units on a realistic task. Include for every module unless the module is pure orientation.",
+      ),
       units: z.array(
         z.object({
           id: z.string().describe("Short stable id like m1u1, unique across the curriculum"),
@@ -96,6 +108,14 @@ export type ObjectiveProgress = {
   nextReview: string | null;
   /** Current spaced-repetition interval in days. */
   intervalDays: number;
+  /** Memory stability in days: time until predicted recall falls to 90% (see memory-model.ts). */
+  stability?: number;
+  /** 1 (easy) .. 10 (hard) for this learner. */
+  difficulty?: number;
+  /** Times assessed. */
+  reps?: number;
+  /** Times forgotten after having been learned. */
+  lapses?: number;
 };
 
 export type UnitStatus = "not_started" | "in_progress" | "completed" | "skipped";
@@ -124,7 +144,7 @@ export type Course = {
 
 export type ChatTurn = { role: "user" | "assistant"; content: string; at: string };
 
-export type SessionKind = "learn" | "review" | "practice";
+export type SessionKind = "learn" | "review" | "practice" | "project";
 
 /** Practice sessions mix objectives from several units; they use this pseudo unit id. */
 export const PRACTICE_UNIT_ID = "practice";
@@ -136,6 +156,11 @@ export type Session = {
   kind: SessionKind;
   /** Objective ids in scope for this session. */
   objectiveIds: string[];
+  /**
+   * Earlier objectives retrieved at the start of a learning session (spaced,
+   * interleaved retrieval of prerequisites). Assessed but not part of the unit.
+   */
+  warmupObjectiveIds?: string[];
   turns: ChatTurn[];
   startedAt: string;
   endedAt: string | null;
@@ -148,10 +173,17 @@ export const SessionReviewSchema = z.object({
     z.object({
       id: z.string(),
       mastery: z.number().describe("0 to 1: how securely the learner now holds this objective, judged from evidence"),
+      correctUnaided: z.number().int().describe("Questions on this objective the learner answered correctly with no hint"),
+      correctWithHelp: z.number().int().describe("Questions answered correctly only after a hint, cue or partial explanation"),
+      incorrect: z.number().int().describe("Questions answered wrongly, partly wrongly, or given up on"),
+      transfer: z.boolean().describe("True only if the learner applied it correctly and unaided to a new case they had not seen worked"),
       evidence: z.string().describe("One sentence citing what the learner said or did"),
     }),
   ),
   unitComplete: z.boolean().describe("True only if every objective in the unit is held well enough to build on"),
+  calibration: z
+    .string()
+    .describe("How well the learner's own confidence matched their performance (over/under-confident, or not observed)"),
   strengths: z.array(z.string()),
   misconceptions: z.array(z.string()).describe("Specific misunderstandings still present, empty if none"),
   nextFocus: z.string().describe("What the next session should start with"),

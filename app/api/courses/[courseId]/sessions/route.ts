@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { app, currentLearnerId, errorResponse } from "@/src/server";
 
-const Body = z.object({ unitId: z.string(), kind: z.enum(["learn", "review", "practice"]).default("learn") });
+const Body = z.object({ unitId: z.string(), kind: z.enum(["learn", "review", "practice", "project"]).default("learn") });
 
 export async function POST(req: Request, ctx: { params: Promise<{ courseId: string }> }) {
   const parsed = Body.safeParse(await req.json().catch(() => null));

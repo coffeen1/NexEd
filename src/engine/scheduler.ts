@@ -11,6 +11,7 @@ import type {
   UnitCheck,
   TestOutResult,
 } from "./types";
+import { calibrateMastery, currentRecall, updateMemory } from "./memory-model";
 
 /**
  * Pure scheduling logic: which unit comes next, when objectives are due for
@@ -100,17 +101,33 @@ export function dueReviews(curriculum: Curriculum, progress: Progress, now = new
   return out;
 }
 
-/** Spaced-repetition update for one objective after it was assessed. */
-export function scheduleObjective(prev: ObjectiveProgress, mastery: number, now = new Date()): ObjectiveProgress {
-  const m = Math.max(0, Math.min(1, mastery));
-  // Held: grow the interval (1, 2.5, 6, 15 ... days). Shaky: review tomorrow.
-  const intervalDays = m >= HELD ? (prev.lastReviewed ? Math.min(prev.intervalDays * 2.5, 120) : 1) : 1;
-  return {
-    mastery: m,
-    lastReviewed: now.toISOString(),
-    nextReview: m > 0 ? new Date(now.getTime() + intervalDays * DAY_MS).toISOString() : null,
-    intervalDays,
-  };
+/** Spaced-repetition update for one objective after it was assessed (see memory-model.ts). */
+export function scheduleObjective(prev: ObjectiveProgress, mastery: number, now = new Date(), transfer = false): ObjectiveProgress {
+  return updateMemory(prev, mastery, now, transfer);
+}
+
+const blankObjective = (): ObjectiveProgress => ({ mastery: 0, lastReviewed: null, nextReview: null, intervalDays: 1 });
+
+/**
+ * Apply the reviewer's per-objective assessments: calibrate each judged
+ * mastery against the counted evidence and prior history, then update the
+ * memory model. Ids outside `valid` (hallucinated, or out of scope) are ignored.
+ */
+function applyAssessments(next: Progress, review: SessionReview, valid: Set<string>, now: Date) {
+  for (const o of review.objectives) {
+    if (!valid.has(o.id)) continue;
+    const prev = next.objectives[o.id] ?? blankObjective();
+    const evidence = {
+      correctUnaided: Math.max(0, o.correctUnaided ?? 0),
+      correctWithHelp: Math.max(0, o.correctWithHelp ?? 0),
+      incorrect: Math.max(0, o.incorrect ?? 0),
+      transfer: !!o.transfer,
+    };
+    const attempts = evidence.correctUnaided + evidence.correctWithHelp + evidence.incorrect;
+    if (attempts === 0) continue; // the learner was only told: nothing was measured
+    const mastery = calibrateMastery(o.mastery, evidence, prev.lastReviewed ? prev.mastery : null);
+    next.objectives[o.id] = updateMemory(prev, mastery, now, evidence.transfer);
+  }
 }
 
 /** Apply a finished session's review to progress. Returns a new object. */
@@ -121,20 +138,19 @@ export function applyReview(
   review: SessionReview,
   minutes: number,
   now = new Date(),
+  warmupIds: string[] = [],
 ): Progress {
   const next: Progress = structuredClone(progress);
   const unit = findUnit(curriculum, unitId);
-  const valid = new Set(unit?.objectives.map((o) => o.id) ?? []);
-  for (const o of review.objectives) {
-    if (!valid.has(o.id)) continue; // ignore hallucinated ids
-    const prev = next.objectives[o.id] ?? { mastery: 0, lastReviewed: null, nextReview: null, intervalDays: 1 };
-    next.objectives[o.id] = scheduleObjective(prev, o.mastery, now);
-  }
+  const valid = new Set([...(unit?.objectives.map((o) => o.id) ?? []), ...warmupIds]);
+  applyAssessments(next, review, valid, now);
   const u = next.units[unitId] ?? { status: "not_started", sessions: 0 };
   u.sessions += 1;
+  // Mastery gate: the unit is passed only when every objective is held on
+  // calibrated evidence. The reviewer's own "unitComplete" opinion is not enough.
   const allHeld = unit ? unit.objectives.every((o) => (next.objectives[o.id]?.mastery ?? 0) >= HELD) : false;
   if (u.status !== "completed" && u.status !== "skipped") {
-    u.status = review.unitComplete || allHeld ? "completed" : "in_progress";
+    u.status = allHeld ? "completed" : "in_progress";
   }
   next.units[unitId] = u;
   next.totalMinutes += Math.max(0, Math.round(minutes));
@@ -169,6 +185,11 @@ export function curriculumToMarkdown(c: Curriculum): string {
       for (const o of u.objectives) lines.push(`- [${o.id}] ${o.text}`);
       lines.push("");
     }
+    if (m.project) {
+      lines.push(`### Project: ${m.project.title}`, "", m.project.brief, "", `Deliverable: ${m.project.deliverable}`, "", "Rubric:");
+      for (const r of m.project.rubric) lines.push(`- ${r}`);
+      lines.push("");
+    }
   }
   return lines.join("\n");
 }
@@ -186,8 +207,9 @@ export function pickPractice(curriculum: Curriculum, progress: Progress, now = n
     for (const o of unit.objectives) {
       const p = progress.objectives[o.id];
       if (!p || (st === "in_progress" && p.mastery === 0)) continue;
-      const overdueDays = p.nextReview ? Math.max(0, (now.getTime() - new Date(p.nextReview).getTime()) / DAY_MS) : 0;
-      scored.push({ id: o.id, unitId: unit.id, score: 1 - p.mastery + Math.min(overdueDays / 14, 1) * 0.5 });
+      // Weakest first: low understanding or low predicted recall right now.
+      const recall = p.lastReviewed ? currentRecall(p, now) : p.mastery;
+      scored.push({ id: o.id, unitId: unit.id, score: 1 - p.mastery * recall });
     }
   }
   scored.sort((a, b) => b.score - a.score);
@@ -208,15 +230,33 @@ export function pickPractice(curriculum: Curriculum, progress: Progress, now = n
   return out;
 }
 
+/**
+ * Objectives to retrieve at the start of a learning session: from the units
+ * this one builds on (then any other studied unit), the ones with the lowest
+ * predicted recall. Retrieving prerequisites right before using them both
+ * strengthens memory and primes the new material.
+ */
+export function pickWarmup(curriculum: Curriculum, progress: Progress, unit: Unit, now = new Date(), count = 2): string[] {
+  const prereqs = new Set(unit.prerequisites);
+  const candidates: { id: string; recall: number; direct: boolean }[] = [];
+  for (const u of allUnits(curriculum)) {
+    if (u.id === unit.id || !unitDone(progress, u.id)) continue;
+    for (const o of u.objectives) {
+      const p = progress.objectives[o.id];
+      if (!p || p.mastery <= 0) continue;
+      const recall = p.lastReviewed ? currentRecall(p, now) : p.mastery;
+      if (recall >= 0.97) continue; // just practised: retrieval now would be too easy to help
+      candidates.push({ id: o.id, recall, direct: prereqs.has(u.id) });
+    }
+  }
+  candidates.sort((a, b) => Number(b.direct) - Number(a.direct) || a.recall - b.recall);
+  return candidates.slice(0, count).map((c) => c.id);
+}
+
 /** Apply a practice session's review: objectives only, unit statuses stay as they are. */
 export function applyPractice(progress: Progress, objectiveIds: string[], review: SessionReview, minutes: number, now = new Date()): Progress {
   const next: Progress = structuredClone(progress);
-  const valid = new Set(objectiveIds);
-  for (const o of review.objectives) {
-    if (!valid.has(o.id)) continue;
-    const prev = next.objectives[o.id] ?? { mastery: 0, lastReviewed: null, nextReview: null, intervalDays: 1 };
-    next.objectives[o.id] = scheduleObjective(prev, o.mastery, now);
-  }
+  applyAssessments(next, review, new Set(objectiveIds), now);
   next.totalMinutes += Math.max(0, Math.round(minutes));
   next.updatedAt = now.toISOString();
   return next;
@@ -308,7 +348,12 @@ export function learningStats(curriculum: Curriculum, progress: Progress, sessio
   const modules = curriculum.modules.map((m) => {
     const objectives = m.units.flatMap((u) => u.objectives);
     const mastery = objectives.reduce((s, o) => s + (progress.objectives[o.id]?.mastery ?? 0), 0) / Math.max(1, objectives.length);
-    return { id: m.id, title: m.title, mastery: Math.round(mastery * 100) };
+    // Predicted share of this module the learner could recall today.
+    const retention = objectives.reduce((s, o) => {
+      const p = progress.objectives[o.id];
+      return s + (p ? p.mastery * (p.lastReviewed ? currentRecall(p, now) : 1) : 0);
+    }, 0) / Math.max(1, objectives.length);
+    return { id: m.id, title: m.title, mastery: Math.round(mastery * 100), retention: Math.round(retention * 100) };
   });
   return { streak, minutesThisWeek, weeklyGoalMinutes: Math.round(hoursPerWeek * 60), sessionsCompleted: studied.filter((s) => s.endedAt).length, modules };
 }
