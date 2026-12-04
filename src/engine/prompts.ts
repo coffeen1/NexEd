@@ -137,3 +137,34 @@ Keep durable, useful facts: how this learner learns best, recurring strengths, p
 export function profileUser(profile: string, reviewSummary: string, strengths: string[], misconceptions: string[]): string {
   return `Current profile:\n${profile.trim() || "(empty)"}\n\nLatest session:\n${reviewSummary}\nStrengths: ${strengths.join("; ") || "none noted"}\nMisconceptions: ${misconceptions.join("; ") || "none noted"}\n\nWrite the updated profile.`;
 }
+
+export const CHECK_SYSTEM = `You write a quick test-out check for one unit of a curriculum. A learner who passes skips the unit, so the check must be hard to pass by guessing or by vague familiarity.
+- Write 1-2 multiple-choice questions per objective (5-8 total), each tagged with the objective id it checks.
+- Questions require applying the idea (a calculation, a case, a "what happens if"), not recognising a definition.
+- 4 options each; wrong options reflect real misconceptions. Ids q1, q2...`;
+
+export function checkUser(request: CourseRequest, unit: Unit): string {
+  const objectives = unit.objectives.map((o) => `- [${o.id}] ${o.text}`).join("\n");
+  return `Course topic: ${request.topic} (target level: ${request.targetLevel})\nUnit ${unit.id}: ${unit.title}: ${unit.summary}\nObjectives:\n${objectives}`;
+}
+
+export const REVISE_SYSTEM = `${CURRICULUM_SYSTEM}
+
+You are now REVISING an existing curriculum based on the learner's feedback and their progress so far.
+- Keep the id of every unit and objective that stays substantially the same, so the learner's progress carries over. Never reuse an id for different content.
+- Never remove units the learner has completed or skipped unless the feedback asks for it.
+- Give new units and objectives new ids that don't collide with existing ones.
+- Explain what changed and why in "strategy".`;
+
+export function reviseUser(request: CourseRequest, curriculum: Curriculum, summary: string, feedback: string): string {
+  return `${describeRequest(request)}
+
+Learner feedback on the plan:
+"""${feedback}"""
+
+Progress so far:
+${summary}
+
+Current curriculum (JSON):
+${JSON.stringify(curriculum)}`;
+}

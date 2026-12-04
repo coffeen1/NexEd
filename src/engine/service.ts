@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { Storage } from "../storage/storage";
 import type { LLM } from "./llm";
 import {
+  CHECK_SYSTEM,
   CURRICULUM_SYSTEM,
+  REVISE_SYSTEM,
+  checkUser,
+  reviseUser,
   PLACEMENT_SYSTEM,
   PROFILE_SYSTEM,
   REVIEW_SYSTEM,
@@ -15,11 +19,25 @@ import {
 } from "./prompts";
 import { demonstratedObjectives } from "./markers";
 import { repairCurriculum } from "./validate";
-import { applyReview, courseStats, dueReviews, findUnit, gradePlacement, initialProgress, nextUnit } from "./scheduler";
+import {
+  applyReview,
+  applyTestOut,
+  courseStats,
+  dueReviews,
+  findUnit,
+  gradePlacement,
+  gradeUnitCheck,
+  initialProgress,
+  migrateProgress,
+  nextUnit,
+  progressSummary,
+} from "./scheduler";
 import {
   CurriculumSchema,
   PlacementQuizSchema,
   SessionReviewSchema,
+  UnitCheckSchema,
+  type UnitCheck,
   type Course,
   type CourseRequest,
   type PlacementAnswer,
@@ -177,6 +195,66 @@ export class NexEd {
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
     return session;
+  }
+
+  /** Write a quick check the learner can pass to skip a unit they already know. */
+  async startTestOut(learnerId: string, courseId: string, unitId: string) {
+    const course = await this.mustCourse(learnerId, courseId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    const unit = findUnit(curriculum, unitId);
+    if (!unit) throw new NotFoundError("Unit not found");
+    const check = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium" });
+    await this.storage.saveDoc(learnerId, courseId, `checks/${unitId}`, check);
+    // Answer keys stay on the server.
+    return { unit: { id: unit.id, title: unit.title }, questions: check.questions.map(({ correctIndex: _c, objectiveId: _o, ...q }) => q) };
+  }
+
+  submitTestOut(learnerId: string, courseId: string, unitId: string, answers: PlacementAnswer[]) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const unit = findUnit(curriculum, unitId);
+      const check = await this.storage.getDoc<UnitCheck>(learnerId, courseId, `checks/${unitId}`);
+      if (!unit || !check) throw new NotFoundError("No check found for this unit");
+      const result = gradeUnitCheck(check, answers, unit);
+      const progress = (await this.storage.getProgress(learnerId, courseId))!;
+      await this.storage.saveProgress(learnerId, courseId, applyTestOut(progress, unit, result));
+      await this.storage.appendJournal(
+        learnerId,
+        courseId,
+        `## ${new Date().toISOString().slice(0, 10)} · Test-out: ${unit.title}
+
+Score ${Math.round(result.score * 100)}%: ${result.passed ? "passed, unit skipped (review scheduled)" : "not passed, unit stays in the plan"}.${result.missed.length ? ` Missed: ${result.missed.join(", ")}.` : ""}`,
+      );
+      return { ...result, missedText: unit.objectives.filter((o) => result.missed.includes(o.id)).map((o) => o.text) };
+    });
+  }
+
+  /** Rewrite the plan from the learner's feedback, keeping progress for everything that survives. */
+  revisePlan(learnerId: string, courseId: string, feedback: string) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const course = await this.mustCourse(learnerId, courseId);
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const progress = (await this.storage.getProgress(learnerId, courseId))!;
+      const revised = await this.llm.structured({
+        system: REVISE_SYSTEM,
+        user: reviseUser(course.request, curriculum, progressSummary(curriculum, progress), feedback),
+        schema: CurriculumSchema,
+        effort: "high",
+      });
+      const { repairs } = repairCurriculum(revised);
+      if (repairs.length) console.warn(`[nexed] repaired revised curriculum for ${courseId}:`, repairs);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      await this.storage.saveDoc(learnerId, courseId, `history/curriculum-${stamp}`, curriculum);
+      await this.storage.saveCurriculum(learnerId, courseId, revised);
+      await this.storage.saveProgress(learnerId, courseId, migrateProgress(progress, revised));
+      await this.storage.appendJournal(learnerId, courseId, `## ${stamp.slice(0, 10)} · Plan revised
+
+Feedback: ${feedback}
+
+${revised.strategy}`);
+      await this.storage.saveCourse({ ...course, status: "active", updatedAt: new Date().toISOString() });
+      return revised;
+    });
   }
 
   /** Session plus what the learning page needs to show: the unit, its objectives and live checklist. */

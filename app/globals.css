@@ -71,3 +71,4 @@ pre.memory { white-space: pre-wrap; font: 0.875rem/1.5 ui-monospace, monospace; 
 .checklist ul { list-style: none; padding: 0; margin: 10px 0 0; }
 .checklist li { padding: 3px 0; color: var(--muted); }
 .checklist li.done { color: var(--good); }
+.unit-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }

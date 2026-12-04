@@ -16,6 +16,8 @@ import type { Storage } from "./storage";
  *     profile.md         what the tutor knows about how this learner learns
  *     journal.md         one entry per finished session
  *     sessions/<id>.json full transcripts
+ *     checks/<unit>.json test-out quizzes
+ *     history/*.json     earlier versions of the curriculum
  */
 export class FileStorage implements Storage {
   constructor(private readonly root: string) {}
@@ -142,6 +144,19 @@ export class FileStorage implements Storage {
     const file = path.join(this.courseDir(learnerId, courseId), "journal.md");
     const prev = await this.readText(file);
     await this.write(file, (prev || "# Learning journal\n") + "\n" + markdown.trim() + "\n");
+  }
+
+  private docPath(learnerId: string, courseId: string, name: string) {
+    const parts = name.split("/").map((p) => this.safe(p));
+    return path.join(this.courseDir(learnerId, courseId), ...parts) + ".json";
+  }
+
+  getDoc<T>(learnerId: string, courseId: string, name: string) {
+    return this.readJson<T>(this.docPath(learnerId, courseId, name));
+  }
+
+  saveDoc(learnerId: string, courseId: string, name: string, value: unknown) {
+    return this.writeJson(this.docPath(learnerId, courseId, name), value);
   }
 
   getJournal(learnerId: string, courseId: string) {

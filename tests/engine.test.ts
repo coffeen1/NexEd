@@ -170,3 +170,43 @@ test("unfinished sessions resume, and abandoned ones are saved automatically", a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("test-out grading needs 80% and every objective shown", async () => {
+  const { gradeUnitCheck } = await import("../src/engine/scheduler");
+  const u = { ...unit("u"), objectives: [{ id: "o1", text: "" }, { id: "o2", text: "" }] };
+  const q = (id: string, objectiveId: string) => ({ id, objectiveId, prompt: "", options: ["a", "b"], correctIndex: 0 });
+  const check = { questions: [q("q1", "o1"), q("q2", "o1"), q("q3", "o1"), q("q4", "o1"), q("q5", "o2")] };
+  const ans = (...c: (number | null)[]) => c.map((choice, i) => ({ questionId: `q${i + 1}`, choice }));
+  assert.equal(gradeUnitCheck(check, ans(0, 0, 0, 0, 0), u).passed, true);
+  assert.equal(gradeUnitCheck(check, ans(0, 0, 0, 0, 1), u).passed, false, "o2 never shown");
+  assert.equal(gradeUnitCheck(check, ans(0, 0, 1, 1, 0), u).passed, false, "60%");
+});
+
+test("test-out skips a unit and plan revision keeps progress", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
+    await nexed.buildCurriculum("local", course.id);
+    const check = await nexed.startTestOut("local", course.id, "m1u1");
+    assert.ok(!("correctIndex" in check.questions[0]), "answer key hidden");
+    const failed = await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 1 })));
+    assert.equal(failed.passed, false);
+    const passed = await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 0 })));
+    assert.equal(passed.passed, true);
+    let ov = await nexed.overview("local", course.id);
+    assert.equal(ov.progress?.units.m1u1.status, "skipped");
+    assert.equal(ov.plan?.next, "m1u2");
+
+    const revised = await nexed.revisePlan("local", course.id, "Add more on taxes");
+    assert.ok(revised.modules.flatMap((m) => m.units).some((u) => u.id === "m2u3"));
+    ov = await nexed.overview("local", course.id);
+    assert.equal(ov.progress?.units.m1u1.status, "skipped", "progress kept across revision");
+    assert.equal(ov.progress?.units.m2u3.status, "not_started");
+    const journal = await readFile(path.join(dir, "learners", "local", "courses", course.id, "journal.md"), "utf8");
+    assert.match(journal, /Plan revised/);
+    assert.match(journal, /Test-out/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

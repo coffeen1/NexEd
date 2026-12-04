@@ -28,4 +28,7 @@ export interface Storage {
   /** Append a human-readable note to the course journal (sessions/notes). */
   appendJournal(learnerId: string, courseId: string, markdown: string): Promise<void>;
   getJournal(learnerId: string, courseId: string): Promise<string>;
+  /** Extra JSON documents in the course folder, keyed by a relative name like "checks/m1u1". */
+  getDoc<T>(learnerId: string, courseId: string, name: string): Promise<T | null>;
+  saveDoc(learnerId: string, courseId: string, name: string, value: unknown): Promise<void>;
 }

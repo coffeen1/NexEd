@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
 import type { Course, Curriculum, PlacementResult, Progress, Session, Unit } from "@/src/engine/types";
 
@@ -38,45 +39,18 @@ export default function CoursePage() {
 }
 
 function Placement({ courseId, questions, onDone }: { courseId: string; questions: Question[]; onDone: () => void }) {
-  const [answers, setAnswers] = useState<Record<string, number | null>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const answered = Object.keys(answers).length;
-
-  async function submit() {
-    setBusy(true);
-    try {
-      await api(`/api/courses/${courseId}/placement`, { answers: questions.map((q) => ({ questionId: q.id, choice: answers[q.id] ?? null })) });
-      onDone();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  }
-
   return (
     <>
       <h1>Placement quiz</h1>
       <p className="muted">Answer honestly, and pick “I don’t know” rather than guessing. This decides what your curriculum can skip.</p>
-      {questions.map((q, i) => (
-        <div key={q.id} className="card">
-          <p className="small muted">Question {i + 1} of {questions.length}</p>
-          <p><strong>{q.prompt}</strong></p>
-          {[...q.options, "I don’t know"].map((opt, j) => {
-            const value = j === q.options.length ? null : j;
-            const selected = q.id in answers && answers[q.id] === value;
-            return (
-              <button key={j} type="button" className={`option${selected ? " selected" : ""}`} onClick={() => setAnswers((a) => ({ ...a, [q.id]: value }))}>
-                {opt}
-              </button>
-            );
-          })}
-        </div>
-      ))}
-      {error && <p className="error">{error}</p>}
-      <button className="btn" disabled={busy || answered < questions.length} onClick={submit}>
-        {busy ? "Saving…" : answered < questions.length ? `Answer all questions (${answered}/${questions.length})` : "Submit answers"}
-      </button>
+      <Quiz
+        questions={questions}
+        submitLabel="Submit answers"
+        onSubmit={async (answers) => {
+          await api(`/api/courses/${courseId}/placement`, { answers });
+          onDone();
+        }}
+      />
     </>
   );
 }
@@ -176,6 +150,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
 
       <h2>Your curriculum</h2>
       <p className="small muted"><strong>Strategy:</strong> {curriculum.strategy}</p>
+      <RevisePlan courseId={courseId} />
       {curriculum.modules.map((m) => (
         <div key={m.id} className="card">
           <h3>{m.title}</h3>
@@ -195,9 +170,16 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
                     {minutesLabel(u.estimatedMinutes)}
                   </div>
                 </div>
-                <button className="btn btn-small btn-ghost" disabled={!!busy || locked} title={locked ? "Finish its prerequisites first" : ""} onClick={() => start(u, status === "completed" || status === "skipped" ? "review" : "learn")}>
-                  {locked ? "Locked" : status === "completed" || status === "skipped" ? "Review" : "Learn"}
-                </button>
+                <div className="unit-actions">
+                  {status !== "completed" && status !== "skipped" && (
+                    <Link className="small" href={`/courses/${courseId}/test-out/${u.id}`} title="Already know this? Pass a quick check to skip it">
+                      Test out
+                    </Link>
+                  )}
+                  <button className="btn btn-small btn-ghost" disabled={!!busy || locked} title={locked ? "Finish its prerequisites first" : ""} onClick={() => start(u, status === "completed" || status === "skipped" ? "review" : "learn")}>
+                    {locked ? "Locked" : status === "completed" || status === "skipped" ? "Review" : "Learn"}
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -211,5 +193,44 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
       <p className="small muted">Everything is stored as plain files in your memory folder: <code>data/learners/local/courses/{courseId}/</code></p>
       <p><Link href="/">← All courses</Link></p>
     </>
+  );
+}
+
+function RevisePlan({ courseId }: { courseId: string }) {
+  const [open, setOpen] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/courses/${courseId}/revise`, { feedback });
+      window.location.reload();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
+  if (!open)
+    return (
+      <p>
+        <button className="btn btn-small btn-ghost" onClick={() => setOpen(true)}>Adjust my plan</button>
+      </p>
+    );
+  return (
+    <form className="card" onSubmit={submit}>
+      <h3>Adjust your plan</h3>
+      <p className="small muted">Say what to change: too basic, too slow, more on a subtopic, skip something, a new goal. Progress on anything that stays is kept.</p>
+      <textarea rows={3} required minLength={3} placeholder="e.g. I only care about multifamily, and add more on taxes and 1031 exchanges" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+      {error && <p className="error">{error}</p>}
+      <p style={{ display: "flex", gap: 8 }}>
+        <button className="btn" disabled={busy || feedback.trim().length < 3}>{busy ? (<><span className="spinner" />Revising your plan…</>) : "Revise plan"}</button>
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+      </p>
+    </form>
   );
 }

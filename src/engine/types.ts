@@ -155,3 +155,26 @@ export type SessionReview = z.infer<typeof SessionReviewSchema>;
 
 /** The learner profile is free-form Markdown that the tutor reads every session. */
 export type LearnerProfile = string;
+
+// ---------- Test-out checks ----------
+
+/** Schema the model fills when writing a quick check to skip a unit. */
+export const UnitCheckSchema = z.object({
+  questions: z.array(
+    z.object({
+      id: z.string(),
+      objectiveId: z.string().describe("Id of the objective this question checks"),
+      prompt: z.string(),
+      options: z.array(z.string()).describe("3-5 answer options"),
+      correctIndex: z.number().int(),
+    }),
+  ),
+});
+export type UnitCheck = z.infer<typeof UnitCheckSchema>;
+
+export type TestOutResult = {
+  passed: boolean;
+  score: number;
+  /** Objectives with at least one wrong or unknown answer. */
+  missed: string[];
+};
