@@ -9,6 +9,7 @@ You tell NexEd a topic, your current level and the level you want to reach. It:
 3. **Remembers** you in a per-course memory folder: mastery of every objective, a spaced-review schedule, a learner profile and a journal of every session.
 4. **Teaches** you through it one unit at a time with an AI tutor that explains in small steps, makes you answer, and repairs misconceptions before moving on.
 5. **Reviews** what you learned on a spaced schedule so it sticks.
+6. **Adapts**: test out of any unit you already know, or tell it how to change the plan ("more on taxes", "too basic") and it rewrites the curriculum while keeping your progress.
 
 ## Quick start
 
@@ -46,7 +47,11 @@ data/learners/<learner>/courses/<course>/
   profile.md        how you learn, strengths, misconceptions (AI-maintained)
   journal.md        one entry per session: what was covered, evidence, what's next
   sessions/*.json   full tutoring transcripts
+  checks/*.json     test-out quizzes
+  history/*.json    earlier versions of the plan
 ```
+
+You can also read the profile, journal and plan in the app from a course's **Memory** page.
 
 ## How it works
 
@@ -67,7 +72,8 @@ src/storage/
 
 - **Curriculum, placement and session reviews** use structured outputs, so the model's plan is validated JSON, not free text.
 - **The tutor** streams replies. Each session's context is the course, the curriculum outline, the unit's objectives with your current mastery, your profile and recent journal.
-- **Ending a session** sends the transcript to a reviewer prompt that scores each objective *from evidence in your answers*, then the scheduler updates mastery, unlocks units and sets review dates.
+- **During a lesson** the tutor marks each objective the learner demonstrates, which drives a live checklist.
+- **Ending a session** (or leaving one idle for 2 hours) sends the transcript to a reviewer prompt that scores each objective *from evidence in your answers*, then the scheduler updates mastery, unlocks units and sets review dates.
 - **Model:** `claude-opus-5-5` by default (`NEXED_MODEL` to change). Server-side refusal fallbacks are on so a false-positive decline doesn't dead-end a lesson.
 
 ## Built to run self-hosted or as a service
