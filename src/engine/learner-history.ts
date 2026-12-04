@@ -76,6 +76,11 @@ export function sessionDomains(curriculum: Curriculum, session: Pick<Session, "k
   return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([d]) => d);
 }
 
+/** True if any unit the session draws on is marked time-sensitive. */
+export function sessionTimeSensitive(curriculum: Curriculum, session: Pick<Session, "kind" | "unitId" | "objectiveIds">): boolean {
+  return allUnits(curriculum).some((u) => u.timeSensitive && (u.id === session.unitId || u.objectives.some((o) => session.objectiveIds.includes(o.id))));
+}
+
 /** Whole days since the learner's previous ended session in this course, or null if none. */
 export function daysSinceLastSession(sessions: Session[], currentId: string, now = new Date()): number | null {
   const last = sessions
