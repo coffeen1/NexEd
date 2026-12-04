@@ -6,6 +6,9 @@ import type { Curriculum } from "./types";
  * - prerequisites only point at earlier units (so the graph is acyclic)
  * - empty units/modules are removed
  * - estimated minutes are kept in a sane range
+ * - a prerequisite of a required (core/important) unit is never "optional"
+ *   (it is upgraded to "important"), so skipping optional material can't
+ *   strand required material
  *
  * Mutates and returns the curriculum. Returns a list of the repairs made so
  * they can be logged.
@@ -53,5 +56,19 @@ export function repairCurriculum(c: Curriculum): { curriculum: Curriculum; repai
     });
 
   if (c.modules.length === 0) throw new Error("The generated curriculum was empty. Please try again.");
+
+  // Upgrade optional prerequisites of required units, walking back so chains resolve.
+  const units = c.modules.flatMap((m) => m.units);
+  const byId = new Map(units.map((u) => [u.id, u]));
+  for (const u of [...units].reverse()) {
+    if (u.priority === "optional") continue;
+    for (const p of u.prerequisites) {
+      const pre = byId.get(p);
+      if (pre?.priority === "optional") {
+        pre.priority = "important";
+        repairs.push(`unit ${pre.id}: optional prerequisite of ${u.priority} unit ${u.id} upgraded to important`);
+      }
+    }
+  }
   return { curriculum: c, repairs };
 }

@@ -312,7 +312,10 @@ export function gradeUnitCheck(check: UnitCheck, answers: PlacementAnswer[], uni
   const score = check.questions.length ? correct / check.questions.length : 0;
   const tested = new Set(check.questions.map((q) => q.objectiveId).filter((id) => valid.has(id)));
   const untouched = [...tested].filter((id) => !right.has(id));
-  return { passed: score >= 0.8 && untouched.length === 0 && tested.size > 0, score, missed: [...wrong] };
+  // Objectives the check didn't cover (items dropped by the quality gate) are
+  // treated as missed: no evidence, so they get an early review if the unit is skipped.
+  const uncovered = [...valid].filter((id) => !tested.has(id));
+  return { passed: score >= 0.8 && untouched.length === 0 && tested.size > 0, score, missed: [...new Set([...wrong, ...uncovered])] };
 }
 
 /** Passing a test-out marks the unit as known and schedules a first review. */

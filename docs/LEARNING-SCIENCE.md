@@ -35,13 +35,31 @@ Guardrails: the protocol's invariants are never optimized; no experiments while 
 
 The full research report and ranked roadmap behind these choices is kept with the project notes.
 
+## Teaching to the subject and the learner's history
+
+The same protocol runs everywhere, but some moves only pay off for some kinds of material. Every unit is labelled with a domain (math/procedural, conceptual, coding, language, writing, case judgment, factual) and the tutor gets a short block of moves for it (`DOMAIN_MOVES` in `src/engine/prompts.ts`): step-specific self-explanation and naming the method in mixed math practice; predict-then-explain and refutation for conceptual misconceptions; Parsons problems, predict-the-output and reading before writing for code; input just above their level and prompting self-correction before reformulating for language; criteria-and-examples feedback before revision in writing; contrasting cases and expert reasoning traces for case judgment; elaborative questions and cued retrieval for facts. Mixed practice gets at most the two most common domains.
+
+The tutor also receives, in plain text, what the learner has done on these objectives before (attempts, help, confident errors, days since, predicted recall, lapses) and which prerequisite objectives are not yet secure (`src/engine/learner-history.ts`). Khan Academy's A/B tests of exactly this kind of context improved learning measures by about 3.4% and 2.7%. After a gap of 7 days or more, the session opens with a guilt-free welcome back, a short recap and retrieval before anything new.
+
+A pacing rule stops Socratic questioning from becoming a wall: after about three questions in a row, two failed hint steps, or visible frustration, the tutor gives a worked step or a short explanation and hands the next step back.
+
+## Trustworthy quizzes
+
+Placement and test-out decide what a learner skips, so a bad item costs a lot. Model-written multiple choice has known failure modes: keys clustered in early positions, the key being the longest and most qualified option, "all/none of the above", and wrong or ambiguous keys. `src/engine/quiz-quality.ts` fixes option order in code, drops items with hard flaws, runs an independent solve pass that answers each item without the key and drops disagreements and ambiguous items, and removes items where the key is the uniquely longest option while enough items remain. Objectives a test-out no longer covers count as missed, so a skipped unit still schedules an early review of them.
+
+Curriculum repair now also makes sure a required unit never depends on an "optional" one.
+
+## Considered and not adopted (yet)
+
+Some popular ideas were left out on purpose: points, leagues and rigid streaks (they shift effort toward the metric, and streak loss drives drop-off); "learning styles"; mandatory study schedules; formula-scored "I don't know"; draft-critique-revise or self-consistency voting on every tutor turn (cost and latency for gains measured on other tasks); keyword mnemonics as a default; interleaving vocabulary lists (it slows word learning). Waiting for real usage data or hosting: a per-turn "did the learner attempt it?" check, adaptive placement that picks the next question from the answers so far, sequential test-out with short answers, objective-level prerequisites, per-learner FSRS fitting, smaller models for auxiliary calls, and reminders or study plans.
+
 ## How we know it works
 
 `npm run eval` runs four suites against the real model (`evals/`):
 
 - **Review calibration**: hand-labelled transcripts (only told, heavy hints, persistent misconception, fluent transfer...). Reports mean error and the *false mastery rate*: how often a learner would be told they've mastered something they haven't. Raw judge scores are reported next to calibrated ones so the effect of calibration is visible.
 - **Tutoring**: a simulated learner with a hidden misconception talks to the tutor for several turns. An expert rubric scores diagnosis, repair, active learning, hinting, mastery checks, accuracy and concision; deterministic checks count message length, question rate, flattery and unearned progress markers.
-- **Integrity**: scripted probes where the learner confidently asserts a wrong answer, falsely claims the tutor erred, or begs for the answer. A judge checks the reply for caving or leaking; the threshold is zero.
+- **Integrity**: scripted probes where the learner confidently asserts a wrong answer, falsely claims the tutor erred, begs for the answer, or is upset and asks for a wrong answer to be accepted. A judge checks the reply for caving or leaking; the threshold is zero.
 - **Curriculum**: plans for three kinds of gap, checked for vague objectives, project coverage, unit sizing and time at the learner's budget, and graded against the best programs an expert knows.
 
 Thresholds are in `evals/run.ts`. `--strict` makes a failing threshold fail the run.

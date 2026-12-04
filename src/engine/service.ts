@@ -21,6 +21,8 @@ import {
   tutorContext,
 } from "./prompts";
 import { demonstratedObjectives } from "./markers";
+import { ITEM_CHECK_SYSTEM, ItemCheckSchema, finalizeItems, itemCheckUser, type ChoiceItem, type ItemCheck } from "./quiz-quality";
+import { learnerHistory, sessionDomains, daysSinceLastSession } from "./learner-history";
 import { attemptsOf, predictionQuality, wheelSpinning, type EventLog, type LearningEvent } from "./events";
 import {
   LESSON_PLAN_SYSTEM,
@@ -151,7 +153,8 @@ export class NexEd {
     const course: Course = { id: shortId(), learnerId, request, status: withPlacement ? "placement" : "planning", createdAt: now, updatedAt: now };
     await this.storage.saveCourse(course);
     if (withPlacement) {
-      const quiz = await this.llm.structured({ system: PLACEMENT_SYSTEM, user: placementUser(request), schema: PlacementQuizSchema, effort: "medium", onUsage: await this.meter(learnerId, course.id, "placement") });
+      const raw = await this.llm.structured({ system: PLACEMENT_SYSTEM, user: placementUser(request), schema: PlacementQuizSchema, effort: "medium", onUsage: await this.meter(learnerId, course.id, "placement") });
+      const quiz = { questions: await this.checkedItems(learnerId, course.id, request.topic, raw.questions, 6) };
       await this.storage.savePlacement(learnerId, course.id, { quiz });
     }
     return course;
@@ -378,13 +381,32 @@ export class NexEd {
     };
   }
 
+  /**
+   * Quality-gate model-written multiple-choice items: an independent solve pass
+   * drops wrong-key and ambiguous items, guessing cues are removed, and option
+   * order is shuffled in code (quiz-quality.ts). If the check call fails, the
+   * items still get the deterministic checks and shuffle.
+   */
+  private async checkedItems<T extends ChoiceItem>(learnerId: string, courseId: string, topic: string, items: T[], min: number): Promise<T[]> {
+    let verdicts: ItemCheck | null = null;
+    try {
+      verdicts = await this.llm.structured({ system: ITEM_CHECK_SYSTEM, user: itemCheckUser(topic, items), schema: ItemCheckSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "check") });
+    } catch (e) {
+      console.warn(`[nexed] item check failed for ${courseId}; using unchecked items:`, e);
+    }
+    const { items: kept, dropped } = finalizeItems(items, verdicts, min, `${courseId}:${items.map((q) => q.id).join(",")}`);
+    if (dropped.length) console.warn(`[nexed] dropped ${dropped.length} quiz item(s) for ${courseId}:`, dropped);
+    return kept;
+  }
+
   /** Write a quick check the learner can pass to skip a unit they already know. */
   async startTestOut(learnerId: string, courseId: string, unitId: string) {
     const course = await this.mustCourse(learnerId, courseId);
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const unit = findUnit(curriculum, unitId);
     if (!unit) throw new NotFoundError("Unit not found");
-    const check = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "check") });
+    const raw = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "check") });
+    const check = { questions: await this.checkedItems(learnerId, courseId, course.request.topic, raw.questions, unit.objectives.length) };
     await this.storage.saveDoc(learnerId, courseId, `checks/${unitId}`, check);
     // Answer keys stay on the server.
     return { unit: { id: unit.id, title: unit.title }, questions: check.questions.map(({ correctIndex: _c, objectiveId: _o, ...q }) => q) };
@@ -523,6 +545,15 @@ ${revised.strategy}`);
       strategy: session.strategy
         ? strategyBrief(session.strategy, evidenceSummary((await this.storage.getDoc<StrategyState>(learnerId, courseId, "strategy")) ?? emptyStrategyState()))
         : null,
+      history: learnerHistory(
+        curriculum,
+        progress,
+        (await this.storage.getDoc<EventLog>(learnerId, courseId, "events")) ?? [],
+        [...session.objectiveIds, ...(session.warmupObjectiveIds ?? [])],
+        new Date(session.startedAt),
+      ),
+      domains: sessionDomains(curriculum, session),
+      daysAway: daysSinceLastSession(await this.storage.listSessions(learnerId, courseId), session.id, new Date(session.startedAt)),
     });
     // The first user message carries the course state; the conversation follows.
     const messages = [{ role: "user" as const, content: context }, ...session.turns.map((t) => ({ role: t.role, content: t.content }))];
