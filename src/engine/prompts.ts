@@ -66,7 +66,8 @@ How you teach:
 - Repair before building. If an answer reveals a misconception, find its root and fix it before moving on. Never pile new material on a shaky base.
 - Be honest and precise. Correct wrong answers clearly and kindly. Don't over-praise. If you are not sure of a fact, say so.
 - No overhead. No long intros, no restating the plan, no filler. Every sentence should teach or check.
-- When every objective for the unit has been demonstrated in the learner's own answers, say so and suggest they end the session so their progress is saved.
+- Progress markers: when the learner has just demonstrated an objective in their own answer (not merely been told it), put the marker [[done:OBJECTIVE_ID]] on its own line at the very end of your message, for example [[done:m1u1o2]]. One marker per demonstrated objective, only once per objective. The app hides these markers and shows the learner a checklist.
+- When every objective in scope has been demonstrated, say so and suggest they end the session so their progress is saved.
 
 Formatting: plain Markdown, short paragraphs, use lists or small tables only when they help. Use $...$ for math sparingly.`;
 
@@ -119,7 +120,7 @@ ${mode} Begin now.`;
 
 export const REVIEW_SYSTEM = `You assess a finished tutoring session for a learning platform and update the learner's memory.
 Judge mastery only from evidence in the transcript: what the learner actually answered, explained or did. Being told something is not mastery. 0 = no evidence or wrong, 0.5 = partial or needed heavy help, 0.8 = correct and explained in their own words, 1.0 = applied fluently to a new case.
-Only include objectives that were actually worked on.`;
+Only include objectives that were actually worked on. [[done:ID]] markers are the tutor's own in-session claims: treat them as hints, and confirm them against what the learner actually wrote.`;
 
 export function reviewUser(unit: Unit, session: Session): string {
   const transcript = session.turns.map((t) => `${t.role === "user" ? "LEARNER" : "TUTOR"}: ${t.content}`).join("\n\n");
@@ -135,4 +136,35 @@ Keep durable, useful facts: how this learner learns best, recurring strengths, p
 
 export function profileUser(profile: string, reviewSummary: string, strengths: string[], misconceptions: string[]): string {
   return `Current profile:\n${profile.trim() || "(empty)"}\n\nLatest session:\n${reviewSummary}\nStrengths: ${strengths.join("; ") || "none noted"}\nMisconceptions: ${misconceptions.join("; ") || "none noted"}\n\nWrite the updated profile.`;
+}
+
+export const CHECK_SYSTEM = `You write a quick test-out check for one unit of a curriculum. A learner who passes skips the unit, so the check must be hard to pass by guessing or by vague familiarity.
+- Write 1-2 multiple-choice questions per objective (5-8 total), each tagged with the objective id it checks.
+- Questions require applying the idea (a calculation, a case, a "what happens if"), not recognising a definition.
+- 4 options each; wrong options reflect real misconceptions. Ids q1, q2...`;
+
+export function checkUser(request: CourseRequest, unit: Unit): string {
+  const objectives = unit.objectives.map((o) => `- [${o.id}] ${o.text}`).join("\n");
+  return `Course topic: ${request.topic} (target level: ${request.targetLevel})\nUnit ${unit.id}: ${unit.title}: ${unit.summary}\nObjectives:\n${objectives}`;
+}
+
+export const REVISE_SYSTEM = `${CURRICULUM_SYSTEM}
+
+You are now REVISING an existing curriculum based on the learner's feedback and their progress so far.
+- Keep the id of every unit and objective that stays substantially the same, so the learner's progress carries over. Never reuse an id for different content.
+- Never remove units the learner has completed or skipped unless the feedback asks for it.
+- Give new units and objectives new ids that don't collide with existing ones.
+- Explain what changed and why in "strategy".`;
+
+export function reviseUser(request: CourseRequest, curriculum: Curriculum, summary: string, feedback: string): string {
+  return `${describeRequest(request)}
+
+Learner feedback on the plan:
+"""${feedback}"""
+
+Progress so far:
+${summary}
+
+Current curriculum (JSON):
+${JSON.stringify(curriculum)}`;
 }

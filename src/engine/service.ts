@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { Storage } from "../storage/storage";
 import type { LLM } from "./llm";
 import {
+  CHECK_SYSTEM,
   CURRICULUM_SYSTEM,
+  REVISE_SYSTEM,
+  checkUser,
+  reviseUser,
   PLACEMENT_SYSTEM,
   PROFILE_SYSTEM,
   REVIEW_SYSTEM,
@@ -13,11 +17,30 @@ import {
   reviewUser,
   tutorContext,
 } from "./prompts";
-import { applyReview, courseStats, dueReviews, findUnit, gradePlacement, initialProgress, nextUnit } from "./scheduler";
+import { demonstratedObjectives } from "./markers";
+import { repairCurriculum } from "./validate";
+import {
+  applyReview,
+  applyTestOut,
+  courseStats,
+  curriculumToMarkdown,
+  dueReviews,
+  findUnit,
+  gradePlacement,
+  gradeUnitCheck,
+  initialProgress,
+  learningStats,
+  migrateProgress,
+  nextUnit,
+  progressSummary,
+  sessionMinutes,
+} from "./scheduler";
 import {
   CurriculumSchema,
   PlacementQuizSchema,
   SessionReviewSchema,
+  UnitCheckSchema,
+  type UnitCheck,
   type Course,
   type CourseRequest,
   type PlacementAnswer,
@@ -26,6 +49,8 @@ import {
 } from "./types";
 
 export class NotFoundError extends Error {}
+/** The request conflicts with work already in progress (e.g. two replies at once). */
+export class ConflictError extends Error {}
 
 const shortId = () => randomUUID().replace(/-/g, "").slice(0, 12);
 
@@ -34,6 +59,21 @@ const shortId = () => randomUUID().replace(/-/g, "").slice(0, 12);
  *   createCourse → (placement) → buildCurriculum → startSession ⇄ tutorReply → endSession
  */
 export class NexEd {
+  private locks = new Map<string, Promise<unknown>>();
+  private activeReplies = new Set<string>();
+
+  /** Serialise writes per course so concurrent requests can't clobber each other's files. */
+  private withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tail = run.catch(() => undefined);
+    this.locks.set(key, tail);
+    void tail.then(() => {
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    });
+    return run;
+  }
+
   constructor(
     private readonly storage: Storage,
     private readonly llm: LLM,
@@ -62,7 +102,11 @@ export class NexEd {
     return course;
   }
 
-  async submitPlacement(learnerId: string, courseId: string, answers: PlacementAnswer[]) {
+  submitPlacement(learnerId: string, courseId: string, answers: PlacementAnswer[]) {
+    return this.withLock(`${learnerId}/${courseId}`, () => this.submitPlacementLocked(learnerId, courseId, answers));
+  }
+
+  private async submitPlacementLocked(learnerId: string, courseId: string, answers: PlacementAnswer[]) {
     const placement = await this.storage.getPlacement(learnerId, courseId);
     if (!placement) throw new NotFoundError("No placement quiz for this course");
     const results = gradePlacement(placement.quiz, answers);
@@ -72,8 +116,15 @@ export class NexEd {
     return results;
   }
 
-  async buildCurriculum(learnerId: string, courseId: string) {
+  buildCurriculum(learnerId: string, courseId: string) {
+    return this.withLock(`${learnerId}/${courseId}`, () => this.buildCurriculumLocked(learnerId, courseId));
+  }
+
+  private async buildCurriculumLocked(learnerId: string, courseId: string) {
     const course = await this.mustCourse(learnerId, courseId);
+    // Idempotent: a double click or retry after success returns the existing plan.
+    const existing = await this.storage.getCurriculum(learnerId, courseId);
+    if (existing && course.status !== "planning" && course.status !== "placement") return existing;
     const placement = await this.storage.getPlacement(learnerId, courseId);
     const curriculum = await this.llm.structured({
       system: CURRICULUM_SYSTEM,
@@ -81,7 +132,8 @@ export class NexEd {
       schema: CurriculumSchema,
       effort: "high",
     });
-    sanitizeCurriculum(curriculum);
+    const { repairs } = repairCurriculum(curriculum);
+    if (repairs.length) console.warn(`[nexed] repaired curriculum for ${courseId}:`, repairs);
     await this.storage.saveCurriculum(learnerId, courseId, curriculum);
     await this.storage.saveProgress(learnerId, courseId, initialProgress(curriculum));
     await this.storage.saveProfile(
@@ -120,6 +172,7 @@ export class NexEd {
             next: nextUnit(curriculum, progress)?.id ?? null,
             reviews: dueReviews(curriculum, progress).map((r) => ({ unitId: r.unit.id, objectiveIds: r.objectiveIds })),
             stats: courseStats(curriculum, progress),
+            learning: learningStats(curriculum, progress, await this.storage.listSessions(learnerId, courseId), course.request.hoursPerWeek),
           }
         : null;
     const profile = curriculum ? await this.storage.getProfile(learnerId, courseId) : "";
@@ -131,6 +184,9 @@ export class NexEd {
     const progress = await this.storage.getProgress(learnerId, courseId);
     const unit = findUnit(curriculum, unitId);
     if (!unit || !progress) throw new NotFoundError("Unit not found");
+    // Resume an unfinished session on the same unit instead of starting over.
+    const open = (await this.storage.listSessions(learnerId, courseId)).filter((s) => !s.endedAt && s.unitId === unitId && s.kind === kind).pop();
+    if (open && Date.now() - lastActivity(open) < STALE_MS) return open;
     let objectiveIds = unit.objectives.map((o) => o.id);
     if (kind === "review") {
       const due = dueReviews(curriculum, progress).find((d) => d.unit.id === unitId);
@@ -143,6 +199,112 @@ export class NexEd {
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
     return session;
+  }
+
+  /** The human-readable memory folder files, for the "memory" page. */
+  async memory(learnerId: string, courseId: string) {
+    const course = await this.mustCourse(learnerId, courseId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    return {
+      topic: course.request.topic,
+      profile: await this.storage.getProfile(learnerId, courseId),
+      journal: await this.storage.getJournal(learnerId, courseId),
+      curriculum: curriculumToMarkdown(curriculum),
+    };
+  }
+
+  /** Write a quick check the learner can pass to skip a unit they already know. */
+  async startTestOut(learnerId: string, courseId: string, unitId: string) {
+    const course = await this.mustCourse(learnerId, courseId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    const unit = findUnit(curriculum, unitId);
+    if (!unit) throw new NotFoundError("Unit not found");
+    const check = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium" });
+    await this.storage.saveDoc(learnerId, courseId, `checks/${unitId}`, check);
+    // Answer keys stay on the server.
+    return { unit: { id: unit.id, title: unit.title }, questions: check.questions.map(({ correctIndex: _c, objectiveId: _o, ...q }) => q) };
+  }
+
+  submitTestOut(learnerId: string, courseId: string, unitId: string, answers: PlacementAnswer[]) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const unit = findUnit(curriculum, unitId);
+      const check = await this.storage.getDoc<UnitCheck>(learnerId, courseId, `checks/${unitId}`);
+      if (!unit || !check) throw new NotFoundError("No check found for this unit");
+      const result = gradeUnitCheck(check, answers, unit);
+      const progress = (await this.storage.getProgress(learnerId, courseId))!;
+      await this.storage.saveProgress(learnerId, courseId, applyTestOut(progress, unit, result));
+      await this.storage.appendJournal(
+        learnerId,
+        courseId,
+        `## ${new Date().toISOString().slice(0, 10)} · Test-out: ${unit.title}
+
+Score ${Math.round(result.score * 100)}%: ${result.passed ? "passed, unit skipped (review scheduled)" : "not passed, unit stays in the plan"}.${result.missed.length ? ` Missed: ${result.missed.join(", ")}.` : ""}`,
+      );
+      return { ...result, missedText: unit.objectives.filter((o) => result.missed.includes(o.id)).map((o) => o.text) };
+    });
+  }
+
+  /** Rewrite the plan from the learner's feedback, keeping progress for everything that survives. */
+  revisePlan(learnerId: string, courseId: string, feedback: string) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const course = await this.mustCourse(learnerId, courseId);
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const progress = (await this.storage.getProgress(learnerId, courseId))!;
+      const revised = await this.llm.structured({
+        system: REVISE_SYSTEM,
+        user: reviseUser(course.request, curriculum, progressSummary(curriculum, progress), feedback),
+        schema: CurriculumSchema,
+        effort: "high",
+      });
+      const { repairs } = repairCurriculum(revised);
+      if (repairs.length) console.warn(`[nexed] repaired revised curriculum for ${courseId}:`, repairs);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      await this.storage.saveDoc(learnerId, courseId, `history/curriculum-${stamp}`, curriculum);
+      await this.storage.saveCurriculum(learnerId, courseId, revised);
+      await this.storage.saveProgress(learnerId, courseId, migrateProgress(progress, revised));
+      await this.storage.appendJournal(learnerId, courseId, `## ${stamp.slice(0, 10)} · Plan revised
+
+Feedback: ${feedback}
+
+${revised.strategy}`);
+      await this.storage.saveCourse({ ...course, status: "active", updatedAt: new Date().toISOString() });
+      return revised;
+    });
+  }
+
+  /** Session plus what the learning page needs to show: the unit, its objectives and live checklist. */
+  async sessionView(learnerId: string, courseId: string, sessionId: string) {
+    const session = await this.getSession(learnerId, courseId, sessionId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    const unit = findUnit(curriculum, session.unitId);
+    if (!unit) throw new NotFoundError("Unit not found");
+    return {
+      session,
+      unit: { id: unit.id, title: unit.title, summary: unit.summary },
+      objectives: unit.objectives.filter((o) => session.objectiveIds.includes(o.id)),
+      demonstrated: demonstratedObjectives(session.turns, session.objectiveIds),
+    };
+  }
+
+  /**
+   * Sessions the learner walked away from without pressing "End session" still
+   * count: once idle for a while they are reviewed and saved automatically.
+   */
+  async finalizeStaleSessions(learnerId: string, courseId: string, now = Date.now()) {
+    const stale = (await this.storage.listSessions(learnerId, courseId)).filter(
+      (s) => !s.endedAt && now - lastActivity(s) >= STALE_MS && !this.activeReplies.has(`${learnerId}/${courseId}/${s.id}`),
+    );
+    let finalized = 0;
+    for (const s of stale) {
+      try {
+        await this.endSession(learnerId, courseId, s.id);
+        finalized++;
+      } catch (e) {
+        console.error(`[nexed] could not finalize session ${s.id}`, e);
+      }
+    }
+    return finalized;
   }
 
   async getSession(learnerId: string, courseId: string, sessionId: string) {
@@ -175,17 +337,31 @@ export class NexEd {
     // The API requires alternating roles; merge the context with the first learner turn if needed.
     const merged = mergeConsecutive(messages);
 
+    const key = `${learnerId}/${courseId}/${sessionId}`;
+    if (this.activeReplies.has(key)) throw new ConflictError("The tutor is still answering your last message.");
+    this.activeReplies.add(key);
     let reply = "";
-    for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged })) {
-      reply += chunk;
-      yield chunk;
+    try {
+      for await (const chunk of this.llm.stream({ system: TUTOR_SYSTEM, messages: merged })) {
+        reply += chunk;
+        yield chunk;
+      }
+    } finally {
+      // Save even a partial reply (browser closed mid-stream, network error) so
+      // the learner's message and whatever the tutor said are never lost.
+      this.activeReplies.delete(key);
+      if (reply.trim()) session.turns.push({ role: "assistant", content: reply, at: new Date().toISOString() });
+      if (reply.trim() || learnerMessage?.trim()) await this.storage.saveSession(learnerId, session);
     }
-    session.turns.push({ role: "assistant", content: reply, at: new Date().toISOString() });
-    await this.storage.saveSession(learnerId, session);
   }
 
   /** Review the transcript, update mastery + schedule, profile and journal. */
-  async endSession(learnerId: string, courseId: string, sessionId: string) {
+  endSession(learnerId: string, courseId: string, sessionId: string) {
+    return this.withLock(`${learnerId}/${courseId}`, () => this.endSessionLocked(learnerId, courseId, sessionId));
+  }
+
+  private async endSessionLocked(learnerId: string, courseId: string, sessionId: string) {
+    if (this.activeReplies.has(`${learnerId}/${courseId}/${sessionId}`)) throw new ConflictError("Wait for the tutor to finish replying, then end the session.");
     const session = await this.getSession(learnerId, courseId, sessionId);
     if (session.endedAt) return { session, review: null };
     const curriculum = await this.mustCurriculum(learnerId, courseId);
@@ -200,8 +376,7 @@ export class NexEd {
     }
 
     const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session), schema: SessionReviewSchema, effort: "medium" });
-    const minutes = (new Date(session.endedAt).getTime() - new Date(session.startedAt).getTime()) / 60000;
-    const updated = applyReview(progress, curriculum, unit.id, review, Math.min(minutes, 240));
+    const updated = applyReview(progress, curriculum, unit.id, review, sessionMinutes(session));
     await this.storage.saveProgress(learnerId, courseId, updated);
 
     const profile = await this.storage.getProfile(learnerId, courseId);
@@ -229,6 +404,14 @@ export class NexEd {
   }
 }
 
+/** Sessions idle this long are considered abandoned. */
+export const STALE_MS = 2 * 60 * 60 * 1000;
+
+function lastActivity(s: Session): number {
+  const last = s.turns[s.turns.length - 1]?.at ?? s.startedAt;
+  return new Date(last).getTime();
+}
+
 function mergeConsecutive(messages: { role: "user" | "assistant"; content: string }[]) {
   const out: { role: "user" | "assistant"; content: string }[] = [];
   for (const m of messages) {
@@ -237,15 +420,4 @@ function mergeConsecutive(messages: { role: "user" | "assistant"; content: strin
     else out.push({ ...m });
   }
   return out;
-}
-
-/** Drop dangling prerequisite ids and self/forward references the model may emit. */
-export function sanitizeCurriculum(c: { modules: { units: { id: string; prerequisites: string[] }[] }[] }) {
-  const seen = new Set<string>();
-  for (const m of c.modules) {
-    for (const u of m.units) {
-      u.prerequisites = [...new Set(u.prerequisites)].filter((p) => seen.has(p));
-      seen.add(u.id);
-    }
-  }
 }

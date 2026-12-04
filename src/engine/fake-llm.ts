@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { ChatMessage, LLM } from "./llm";
-import { CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM } from "./prompts";
-import type { Curriculum, PlacementQuiz, SessionReview } from "./types";
+import { CHECK_SYSTEM, CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM, REVISE_SYSTEM } from "./prompts";
+import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./types";
 
 /**
  * Offline stand-in for the model. Used by tests and by `NEXED_FAKE_LLM=1` so
@@ -13,6 +13,8 @@ export class FakeLLM implements LLM {
     if (system === PLACEMENT_SYSTEM) value = fakeQuiz();
     else if (system === CURRICULUM_SYSTEM) value = fakeCurriculum();
     else if (system === REVIEW_SYSTEM) value = fakeReview(user);
+    else if (system === CHECK_SYSTEM) value = fakeCheck(user);
+    else if (system === REVISE_SYSTEM) value = fakeRevision();
     else throw new Error("FakeLLM: unknown structured prompt");
     return schema.parse(value) as z.infer<S>;
   }
@@ -24,10 +26,11 @@ export class FakeLLM implements LLM {
 
   async *stream({ messages }: { system: string; messages: ChatMessage[] }) {
     const turn = messages.filter((m) => m.role === "assistant").length;
+    const firstObjective = messages[0]?.content.match(/\[(m\d+u\d+o\d+)\]/)?.[1];
     const reply =
       turn === 0
         ? "Let's start. A property earns $120,000 a year in rent and costs $45,000 a year to operate. **What is its net operating income?**"
-        : "Right: NOI is income minus operating expenses, so $75,000. Next, if similar properties sell at a 6% cap rate, what is this one worth?";
+        : `Right: NOI is income minus operating expenses, so $75,000. Next, if similar properties sell at a 6% cap rate, what is this one worth?${firstObjective ? `\n\n[[done:${firstObjective}]]` : ""}`;
     for (const word of reply.split(/(?<= )/)) yield word;
   }
 }
@@ -68,6 +71,20 @@ function fakeCurriculum(): Curriculum {
       },
     ],
   };
+}
+
+function fakeCheck(user: string): UnitCheck {
+  const ids = [...new Set([...user.matchAll(/\[(m\d+u\d+o\d+)\]/g)].map((m) => m[1]))];
+  return {
+    questions: ids.map((id, i) => ({ id: `q${i + 1}`, objectiveId: id, prompt: `Check for ${id}: pick the first option.`, options: ["Correct", "Wrong", "Also wrong", "Nope"], correctIndex: 0 })),
+  };
+}
+
+function fakeRevision(): Curriculum {
+  const c = fakeCurriculum();
+  c.strategy = "Revised: added a unit on taxes as requested.";
+  c.modules[1].units.push({ id: "m2u3", title: "Real estate taxes", summary: "Depreciation and 1031 exchanges.", objectives: [{ id: "m2u3o1", text: "Estimate depreciation on a rental" }], prerequisites: ["m1u1"], estimatedMinutes: 40, priority: "important", alreadyKnown: false });
+  return c;
 }
 
 function fakeReview(user: string): SessionReview {

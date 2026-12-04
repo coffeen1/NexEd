@@ -6,12 +6,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "@/lib/api";
-import type { ChatTurn, Session, SessionReview } from "@/src/engine/types";
+import { demonstratedObjectives, stripMarkers } from "@/src/engine/markers";
+import type { ChatTurn, Objective, Session, SessionReview } from "@/src/engine/types";
+
+type View = { session: Session; unit: { id: string; title: string; summary: string }; objectives: Objective[] };
 
 export default function LearnPage() {
   const { courseId, sessionId } = useParams<{ courseId: string; sessionId: string }>();
   const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
+  const [view, setView] = useState<View | null>(null);
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -55,7 +59,9 @@ export default function LearnPage() {
   );
 
   useEffect(() => {
-    api<{ session: Session }>(base).then(({ session }) => {
+    api<View>(base).then((v) => {
+      const { session } = v;
+      setView(v);
       setSession(session);
       setTurns(session.turns);
       if (!opened.current && session.turns.length === 0 && !session.endedAt) {
@@ -90,6 +96,8 @@ export default function LearnPage() {
   }
 
   const ended = !!session?.endedAt || !!review;
+  const objectives = view?.objectives ?? [];
+  const done = new Set(demonstratedObjectives(turns, objectives.map((o) => o.id)));
 
   return (
     <>
@@ -101,11 +109,27 @@ export default function LearnPage() {
           </button>
         )}
       </div>
-      <p className="small muted">{session?.kind === "review" ? "Spaced review" : "Lesson"} · unit {session?.unitId}</p>
+      <h1 style={{ marginTop: 16 }}>{view?.unit.title ?? "Loading…"}</h1>
+      <p className="small muted">{session?.kind === "review" ? "Spaced review" : "Lesson"}{view ? ` · ${view.unit.summary}` : ""}</p>
+      {objectives.length > 0 && (
+        <details className="card checklist" open>
+          <summary>
+            <strong>Objectives</strong> <span className="muted small">{done.size}/{objectives.length} shown so far</span>
+          </summary>
+          <ul>
+            {objectives.map((o) => (
+              <li key={o.id} className={done.has(o.id) ? "done" : ""}>
+                <span aria-hidden>{done.has(o.id) ? "✓" : "○"}</span> {o.text}
+              </li>
+            ))}
+          </ul>
+          {done.size === objectives.length && !ended && <p className="small" style={{ marginBottom: 0 }}>All objectives shown. End the session to save your progress.</p>}
+        </details>
+      )}
       <div className="chat">
         {turns.map((t, i) => (
           <div key={i} className={`msg ${t.role === "user" ? "learner" : "tutor"}`}>
-            {t.role === "assistant" && !t.content ? <span className="muted"><span className="spinner" />Thinking…</span> : <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.content}</ReactMarkdown>}
+            {t.role === "assistant" && !t.content ? <span className="muted"><span className="spinner" />Thinking…</span> : <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.role === "assistant" ? stripMarkers(t.content) : t.content}</ReactMarkdown>}
           </div>
         ))}
         {error && <p className="error">{error}</p>}

@@ -5,8 +5,11 @@ import type {
   PlacementQuiz,
   PlacementResult,
   Progress,
+  Session,
   SessionReview,
   Unit,
+  UnitCheck,
+  TestOutResult,
 } from "./types";
 
 /**
@@ -168,4 +171,95 @@ export function curriculumToMarkdown(c: Curriculum): string {
     }
   }
   return lines.join("\n");
+}
+
+/** Score a test-out check. Passing needs 80% overall and no objective entirely missed. */
+export function gradeUnitCheck(check: UnitCheck, answers: PlacementAnswer[], unit: Unit): TestOutResult {
+  const byId = new Map(answers.map((a) => [a.questionId, a.choice]));
+  const valid = new Set(unit.objectives.map((o) => o.id));
+  let correct = 0;
+  const right = new Map<string, number>();
+  const wrong = new Set<string>();
+  for (const q of check.questions) {
+    const ok = byId.get(q.id) === q.correctIndex;
+    if (ok) correct++;
+    if (!valid.has(q.objectiveId)) continue;
+    if (ok) right.set(q.objectiveId, (right.get(q.objectiveId) ?? 0) + 1);
+    else wrong.add(q.objectiveId);
+  }
+  const score = check.questions.length ? correct / check.questions.length : 0;
+  const tested = new Set(check.questions.map((q) => q.objectiveId).filter((id) => valid.has(id)));
+  const untouched = [...tested].filter((id) => !right.has(id));
+  return { passed: score >= 0.8 && untouched.length === 0 && tested.size > 0, score, missed: [...wrong] };
+}
+
+/** Passing a test-out marks the unit as known and schedules a first review. */
+export function applyTestOut(progress: Progress, unit: Unit, result: TestOutResult, now = new Date()): Progress {
+  if (!result.passed) return progress;
+  const next: Progress = structuredClone(progress);
+  next.units[unit.id] = { status: "skipped", sessions: next.units[unit.id]?.sessions ?? 0 };
+  for (const o of unit.objectives) {
+    const prev = next.objectives[o.id] ?? { mastery: 0, lastReviewed: null, nextReview: null, intervalDays: 1 };
+    const mastery = result.missed.includes(o.id) ? 0.6 : HELD;
+    next.objectives[o.id] = scheduleObjective(prev, Math.max(prev.mastery, mastery), now);
+  }
+  next.updatedAt = now.toISOString();
+  return next;
+}
+
+/**
+ * Carry progress over to a revised curriculum: anything whose id survived
+ * keeps its history; new units and objectives start fresh.
+ */
+export function migrateProgress(old: Progress, curriculum: Curriculum, now = new Date()): Progress {
+  const fresh = initialProgress(curriculum, now);
+  for (const id of Object.keys(fresh.units)) if (old.units[id]) fresh.units[id] = old.units[id];
+  for (const id of Object.keys(fresh.objectives)) if (old.objectives[id]) fresh.objectives[id] = old.objectives[id];
+  fresh.totalMinutes = old.totalMinutes;
+  return fresh;
+}
+
+/** A compact text summary of where the learner is, for prompts. */
+export function progressSummary(curriculum: Curriculum, progress: Progress): string {
+  return allUnits(curriculum)
+    .map((u) => {
+      const st = progress.units[u.id]?.status ?? "not_started";
+      const m = u.objectives.reduce((s, o) => s + (progress.objectives[o.id]?.mastery ?? 0), 0) / Math.max(1, u.objectives.length);
+      return `${u.id} ${u.title}: ${st}${st === "in_progress" ? ` (${Math.round(m * 100)}%)` : ""}`;
+    })
+    .join("\n");
+}
+
+/**
+ * Active minutes in a session: time between consecutive turns, with each gap
+ * capped so a learner who walked away mid-session isn't credited for it.
+ */
+export function sessionMinutes(session: Session, capMinutes = 10): number {
+  const times = [session.startedAt, ...session.turns.map((t) => t.at)].map((t) => new Date(t).getTime());
+  let ms = 0;
+  for (let i = 1; i < times.length; i++) ms += Math.min(Math.max(0, times[i] - times[i - 1]), capMinutes * 60000);
+  return ms / 60000;
+}
+
+const dayKey = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Streak, recent study time and per-module mastery for the dashboard. */
+export function learningStats(curriculum: Curriculum, progress: Progress, sessions: Session[], hoursPerWeek: number, now = new Date()) {
+  const studied = sessions.filter((s) => s.turns.some((t) => t.role === "user"));
+  const days = new Set(studied.flatMap((s) => s.turns.filter((t) => t.role === "user").map((t) => dayKey(new Date(t.at)))));
+  let streak = 0;
+  const cursor = new Date(now);
+  if (!days.has(dayKey(cursor))) cursor.setUTCDate(cursor.getUTCDate() - 1); // today not studied yet: streak can still be alive
+  while (days.has(dayKey(cursor))) {
+    streak++;
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+  }
+  const weekAgo = now.getTime() - 7 * DAY_MS;
+  const minutesThisWeek = Math.round(studied.filter((s) => new Date(s.startedAt).getTime() >= weekAgo).reduce((sum, s) => sum + sessionMinutes(s), 0));
+  const modules = curriculum.modules.map((m) => {
+    const objectives = m.units.flatMap((u) => u.objectives);
+    const mastery = objectives.reduce((s, o) => s + (progress.objectives[o.id]?.mastery ?? 0), 0) / Math.max(1, objectives.length);
+    return { id: m.id, title: m.title, mastery: Math.round(mastery * 100) };
+  });
+  return { streak, minutesThisWeek, weeklyGoalMinutes: Math.round(hoursPerWeek * 60), sessionsCompleted: studied.filter((s) => s.endedAt).length, modules };
 }

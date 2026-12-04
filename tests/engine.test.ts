@@ -5,7 +5,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeLLM } from "../src/engine/fake-llm";
 import { applyReview, dueReviews, gradePlacement, initialProgress, nextUnit, scheduleObjective } from "../src/engine/scheduler";
-import { NexEd, sanitizeCurriculum } from "../src/engine/service";
+import { ConflictError, NexEd } from "../src/engine/service";
+import { repairCurriculum } from "../src/engine/validate";
+import { describeError } from "../src/server";
 import type { Curriculum } from "../src/engine/types";
 import { FileStorage } from "../src/storage/file-storage";
 
@@ -49,10 +51,31 @@ test("placement grading treats null as unknown", () => {
   assert.deepEqual(gradePlacement(quiz, [{ questionId: "q1", choice: 1 }, { questionId: "q2", choice: null }]).map((r) => r.outcome), ["correct", "unknown"]);
 });
 
-test("sanitize drops forward and dangling prerequisites", () => {
-  const c = { modules: [{ units: [{ id: "a", prerequisites: ["b", "zzz"] }, { id: "b", prerequisites: ["a", "a"] }] }] };
-  sanitizeCurriculum(c);
-  assert.deepEqual(c.modules[0].units.map((u) => u.prerequisites), [[], ["a"]]);
+test("repair fixes ids, prerequisites, empty units and minutes", () => {
+  const c: Curriculum = {
+    title: "T", summary: "", strategy: "",
+    modules: [
+      { id: "m1", title: "A", summary: "", units: [{ ...unit("a", ["b", "zzz"]), estimatedMinutes: 9999 }, { ...unit("b", ["a", "a"]), objectives: [{ id: "ao1", text: "dup" }] }] },
+      { id: "m1", title: "B", summary: "", units: [{ ...unit("c"), objectives: [] }] },
+    ],
+  };
+  const { curriculum, repairs } = repairCurriculum(c);
+  assert.equal(curriculum.modules.length, 1, "empty module removed");
+  const [a, b] = curriculum.modules[0].units;
+  assert.deepEqual(a.prerequisites, []);
+  assert.deepEqual(b.prerequisites, ["a"]);
+  assert.equal(a.estimatedMinutes, 240);
+  assert.notEqual(b.objectives[0].id, "ao1", "duplicate objective id renamed");
+  assert.ok(repairs.length >= 3);
+});
+
+test("repair rejects an empty curriculum", () => {
+  assert.throws(() => repairCurriculum({ title: "", summary: "", strategy: "", modules: [] }));
+});
+
+test("errors map to actionable messages", () => {
+  assert.equal(describeError(new ConflictError("busy")).status, 409);
+  assert.match(describeError(new Error("Could not resolve authentication method. Expected one of apiKey")).message, /ANTHROPIC_API_KEY/);
 });
 
 test("full loop writes the memory folder", async () => {
@@ -70,6 +93,7 @@ test("full loop writes the memory folder", async () => {
     for await (const c of nexed.tutorReply("local", course.id, s.id, null)) opening += c;
     assert.match(opening, /net operating income/);
     for await (const _ of nexed.tutorReply("local", course.id, s.id, "$75,000")) void _;
+    await nexed.buildCurriculum("local", course.id); // idempotent: must not reset progress
     const { review } = await nexed.endSession("local", course.id, s.id);
     assert.ok(review);
     const after = await nexed.overview("local", course.id);
@@ -82,4 +106,124 @@ test("full loop writes the memory folder", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a tutor stream that fails midway keeps the learner's message and partial reply", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    class Flaky extends FakeLLM {
+      override async *stream() {
+        yield "Half an answer";
+        throw new Error("network dropped");
+      }
+    }
+    const nexed = new NexEd(new FileStorage(dir), new Flaky());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
+    await nexed.buildCurriculum("local", course.id);
+    const s = await nexed.startSession("local", course.id, "m1u1", "learn");
+    await assert.rejects(async () => {
+      for await (const _ of nexed.tutorReply("local", course.id, s.id, null)) void _;
+    });
+    // While a reply is streaming, a second one is refused.
+    const gen = nexed.tutorReply("local", course.id, s.id, "first");
+    await gen.next();
+    await assert.rejects(async () => {
+      for await (const _ of nexed.tutorReply("local", course.id, s.id, "second")) void _;
+    }, ConflictError);
+    await gen.return(undefined);
+    const saved = await nexed.getSession("local", course.id, s.id);
+    assert.deepEqual(saved.turns.map((t) => t.content), ["Half an answer", "first", "Half an answer"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("progress markers are extracted, scoped and hidden", async () => {
+  const { demonstratedObjectives, stripMarkers } = await import("../src/engine/markers");
+  const turns = [
+    { role: "assistant", content: "Good.\n\n[[done:a1]]\n[[done:zz]]" },
+    { role: "user", content: "[[done:b1]]" },
+    { role: "assistant", content: "Nice [[done:a1]]" },
+  ];
+  assert.deepEqual(demonstratedObjectives(turns, ["a1", "b1"]), ["a1"]);
+  assert.equal(stripMarkers("Well done.\n\n[[done:a1]]"), "Well done.");
+  assert.equal(stripMarkers("Streaming [[do"), "Streaming");
+});
+
+test("unfinished sessions resume, and abandoned ones are saved automatically", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
+    await nexed.buildCurriculum("local", course.id);
+    const s = await nexed.startSession("local", course.id, "m1u1", "learn");
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, null)) void _;
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, "$75,000")) void _;
+    const view = await nexed.sessionView("local", course.id, s.id);
+    assert.deepEqual(view.demonstrated, ["m1u1o1"]);
+    assert.equal((await nexed.startSession("local", course.id, "m1u1", "learn")).id, s.id, "resumes open session");
+    assert.equal(await nexed.finalizeStaleSessions("local", course.id), 0, "recent session is left alone");
+    assert.equal(await nexed.finalizeStaleSessions("local", course.id, Date.now() + 3 * 60 * 60 * 1000), 1);
+    assert.ok((await nexed.getSession("local", course.id, s.id)).endedAt);
+    assert.equal((await nexed.overview("local", course.id)).progress?.units.m1u1.status, "completed");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("test-out grading needs 80% and every objective shown", async () => {
+  const { gradeUnitCheck } = await import("../src/engine/scheduler");
+  const u = { ...unit("u"), objectives: [{ id: "o1", text: "" }, { id: "o2", text: "" }] };
+  const q = (id: string, objectiveId: string) => ({ id, objectiveId, prompt: "", options: ["a", "b"], correctIndex: 0 });
+  const check = { questions: [q("q1", "o1"), q("q2", "o1"), q("q3", "o1"), q("q4", "o1"), q("q5", "o2")] };
+  const ans = (...c: (number | null)[]) => c.map((choice, i) => ({ questionId: `q${i + 1}`, choice }));
+  assert.equal(gradeUnitCheck(check, ans(0, 0, 0, 0, 0), u).passed, true);
+  assert.equal(gradeUnitCheck(check, ans(0, 0, 0, 0, 1), u).passed, false, "o2 never shown");
+  assert.equal(gradeUnitCheck(check, ans(0, 0, 1, 1, 0), u).passed, false, "60%");
+});
+
+test("test-out skips a unit and plan revision keeps progress", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
+    await nexed.buildCurriculum("local", course.id);
+    const check = await nexed.startTestOut("local", course.id, "m1u1");
+    assert.ok(!("correctIndex" in check.questions[0]), "answer key hidden");
+    const failed = await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 1 })));
+    assert.equal(failed.passed, false);
+    const passed = await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 0 })));
+    assert.equal(passed.passed, true);
+    let ov = await nexed.overview("local", course.id);
+    assert.equal(ov.progress?.units.m1u1.status, "skipped");
+    assert.equal(ov.plan?.next, "m1u2");
+
+    const revised = await nexed.revisePlan("local", course.id, "Add more on taxes");
+    assert.ok(revised.modules.flatMap((m) => m.units).some((u) => u.id === "m2u3"));
+    ov = await nexed.overview("local", course.id);
+    assert.equal(ov.progress?.units.m1u1.status, "skipped", "progress kept across revision");
+    assert.equal(ov.progress?.units.m2u3.status, "not_started");
+    const journal = await readFile(path.join(dir, "learners", "local", "courses", course.id, "journal.md"), "utf8");
+    assert.match(journal, /Plan revised/);
+    assert.match(journal, /Test-out/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("session minutes cap idle gaps; stats compute streak and weekly time", async () => {
+  const { sessionMinutes, learningStats } = await import("../src/engine/scheduler");
+  const at = (iso: string) => ({ role: "user" as const, content: "x", at: iso });
+  const s = (id: string, start: string, turns: string[], ended = true) => ({
+    id, courseId: "c", unitId: "m1u1", kind: "learn" as const, objectiveIds: [], startedAt: start, endedAt: ended ? turns[turns.length - 1] : null, turns: turns.map(at),
+  });
+  const a = s("a", "2026-03-10T10:00:00Z", ["2026-03-10T10:05:00Z", "2026-03-10T12:00:00Z"]); // 5 min + capped 10
+  assert.equal(sessionMinutes(a), 15);
+  const sessions = [a, s("b", "2026-03-09T09:00:00Z", ["2026-03-09T09:02:00Z"]), s("c", "2026-03-07T09:00:00Z", ["2026-03-07T09:02:00Z"])];
+  const stats = learningStats(curriculum, initialProgress(curriculum), sessions, 2, new Date("2026-03-10T20:00:00Z"));
+  assert.equal(stats.streak, 2, "Mar 9-10; gap on Mar 8 breaks it");
+  assert.equal(stats.minutesThisWeek, 19);
+  assert.equal(stats.weeklyGoalMinutes, 120);
+  assert.equal(stats.modules[0].mastery, 18, "one of four objectives at 0.7 from placement");
+  assert.equal(learningStats(curriculum, initialProgress(curriculum), sessions, 2, new Date("2026-03-11T08:00:00Z")).streak, 2, "streak alive before today's study");
 });

@@ -67,3 +67,18 @@ textarea { resize: vertical; }
 .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 pre.memory { white-space: pre-wrap; font: 0.875rem/1.5 ui-monospace, monospace; margin: 0; }
+.checklist summary { cursor: pointer; }
+.checklist ul { list-style: none; padding: 0; margin: 10px 0 0; }
+.checklist li { padding: 3px 0; color: var(--muted); }
+.checklist li.done { color: var(--good); }
+.unit-actions { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.tabs { display: flex; gap: 6px; margin: 16px 0 4px; flex-wrap: wrap; }
+.tab { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 6px 14px; font: inherit; cursor: pointer; }
+.tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.memory-doc h1 { font-size: 1.3rem; } .memory-doc h2 { font-size: 1.1rem; } .memory-doc h3 { font-size: 1rem; margin-top: 1rem; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 12px 0; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+.stat .value { font-size: 1.6rem; font-weight: 700; line-height: 1.2; }
+.stat .label { font-size: 0.8rem; color: var(--muted); }
+.module-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 40px; gap: 10px; align-items: center; padding: 5px 0; font-size: 0.9rem; }
+.module-row span:last-child { text-align: right; color: var(--muted); }
