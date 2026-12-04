@@ -258,3 +258,49 @@ test("every model call in the learning loop is metered into usage.json", async (
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("practice picks weak, studied objectives and interleaves units", async () => {
+  const { pickPractice } = await import("../src/engine/scheduler");
+  const c: Curriculum = {
+    title: "T", summary: "", strategy: "",
+    modules: [{ id: "m1", title: "M", summary: "", units: [
+      { ...unit("a"), objectives: [{ id: "a1", text: "" }, { id: "a2", text: "" }, { id: "a3", text: "" }] },
+      { ...unit("b"), objectives: [{ id: "b1", text: "" }] },
+      { ...unit("c"), objectives: [{ id: "c1", text: "" }] },
+    ] }],
+  };
+  const p = initialProgress(c);
+  p.units.a.status = "completed";
+  p.units.b.status = "completed";
+  for (const [id, m] of [["a1", 0.9], ["a2", 0.5], ["a3", 0.6], ["b1", 0.4]] as const) p.objectives[id].mastery = m;
+  assert.deepEqual(pickPractice(c, p), ["b1", "a2", "a3"], "max 2 per unit, interleaved, unstudied unit c excluded");
+  assert.deepEqual(pickPractice(c, initialProgress(c)), []);
+});
+
+test("a practice session updates objectives without changing unit status", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-"));
+  try {
+    const nexed = new NexEd(new FileStorage(dir), new FakeLLM());
+    const course = await nexed.createCourse("local", { topic: "X", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" }, false);
+    await nexed.buildCurriculum("local", course.id);
+    await assert.rejects(nexed.startSession("local", course.id, "practice", "practice"), /Finish at least one unit/);
+    const check = await nexed.startTestOut("local", course.id, "m1u1");
+    await nexed.submitTestOut("local", course.id, "m1u1", check.questions.map((q) => ({ questionId: q.id, choice: 0 })));
+    assert.equal((await nexed.overview("local", course.id)).plan?.practiceAvailable, true);
+    const s = await nexed.startSession("local", course.id, "ignored", "practice");
+    assert.equal(s.unitId, "practice");
+    assert.deepEqual(s.objectiveIds.sort(), ["m1u1o1", "m1u1o2"]);
+    const view = await nexed.sessionView("local", course.id, s.id);
+    assert.match(view.objectives[0].text, /from: Net operating income/);
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, null)) void _;
+    for await (const _ of nexed.tutorReply("local", course.id, s.id, "answer")) void _;
+    const { review } = await nexed.endSession("local", course.id, s.id);
+    assert.ok(review);
+    const ov = await nexed.overview("local", course.id);
+    assert.equal(ov.progress?.units.m1u1.status, "skipped", "unit status unchanged");
+    assert.equal(ov.progress?.objectives.m1u1o1.mastery, 0.85);
+    assert.equal(ov.progress?.units.practice, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

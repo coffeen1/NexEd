@@ -173,6 +173,55 @@ export function curriculumToMarkdown(c: Curriculum): string {
   return lines.join("\n");
 }
 
+/**
+ * Choose objectives for a mixed practice session: weakest and most overdue
+ * first, from units the learner has already studied, at most two per unit,
+ * interleaved so consecutive problems come from different units.
+ */
+export function pickPractice(curriculum: Curriculum, progress: Progress, now = new Date(), count = 5): string[] {
+  const scored: { id: string; unitId: string; score: number }[] = [];
+  for (const unit of allUnits(curriculum)) {
+    const st = progress.units[unit.id]?.status;
+    if (st !== "completed" && st !== "skipped" && st !== "in_progress") continue;
+    for (const o of unit.objectives) {
+      const p = progress.objectives[o.id];
+      if (!p || (st === "in_progress" && p.mastery === 0)) continue;
+      const overdueDays = p.nextReview ? Math.max(0, (now.getTime() - new Date(p.nextReview).getTime()) / DAY_MS) : 0;
+      scored.push({ id: o.id, unitId: unit.id, score: 1 - p.mastery + Math.min(overdueDays / 14, 1) * 0.5 });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const perUnit = new Map<string, string[]>();
+  let picked = 0;
+  for (const s of scored) {
+    if (picked >= count) break;
+    const list = perUnit.get(s.unitId) ?? [];
+    if (list.length >= 2) continue;
+    list.push(s.id);
+    perUnit.set(s.unitId, list);
+    picked++;
+  }
+  // Round-robin across units so the session interleaves topics.
+  const queues = [...perUnit.values()];
+  const out: string[] = [];
+  while (queues.some((q) => q.length)) for (const q of queues) if (q.length) out.push(q.shift()!);
+  return out;
+}
+
+/** Apply a practice session's review: objectives only, unit statuses stay as they are. */
+export function applyPractice(progress: Progress, objectiveIds: string[], review: SessionReview, minutes: number, now = new Date()): Progress {
+  const next: Progress = structuredClone(progress);
+  const valid = new Set(objectiveIds);
+  for (const o of review.objectives) {
+    if (!valid.has(o.id)) continue;
+    const prev = next.objectives[o.id] ?? { mastery: 0, lastReviewed: null, nextReview: null, intervalDays: 1 };
+    next.objectives[o.id] = scheduleObjective(prev, o.mastery, now);
+  }
+  next.totalMinutes += Math.max(0, Math.round(minutes));
+  next.updatedAt = now.toISOString();
+  return next;
+}
+
 /** Score a test-out check. Passing needs 80% overall and no objective entirely missed. */
 export function gradeUnitCheck(check: UnitCheck, answers: PlacementAnswer[], unit: Unit): TestOutResult {
   const byId = new Map(answers.map((a) => [a.questionId, a.choice]));

@@ -21,6 +21,8 @@ import {
 import { demonstratedObjectives } from "./markers";
 import { repairCurriculum } from "./validate";
 import {
+  allUnits,
+  applyPractice,
   applyReview,
   applyTestOut,
   courseStats,
@@ -33,6 +35,7 @@ import {
   learningStats,
   migrateProgress,
   nextUnit,
+  pickPractice,
   progressSummary,
   sessionMinutes,
 } from "./scheduler";
@@ -42,6 +45,9 @@ import {
   SessionReviewSchema,
   UnitCheckSchema,
   type UnitCheck,
+  type Curriculum,
+  type Unit,
+  PRACTICE_UNIT_ID,
   type Course,
   type CourseRequest,
   type PlacementAnswer,
@@ -181,6 +187,7 @@ export class NexEd {
       curriculum && progress
         ? {
             next: nextUnit(curriculum, progress)?.id ?? null,
+            practiceAvailable: pickPractice(curriculum, progress).length > 0,
             reviews: dueReviews(curriculum, progress).map((r) => ({ unitId: r.unit.id, objectiveIds: r.objectiveIds })),
             stats: courseStats(curriculum, progress),
             usage: (await this.storage.getDoc<UsageLedger>(learnerId, courseId, "usage")) ?? emptyLedger(),
@@ -194,19 +201,21 @@ export class NexEd {
   async startSession(learnerId: string, courseId: string, unitId: string, kind: SessionKind): Promise<Session> {
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = await this.storage.getProgress(learnerId, courseId);
-    const unit = findUnit(curriculum, unitId);
-    if (!unit || !progress) throw new NotFoundError("Unit not found");
+    if (kind === "practice") unitId = PRACTICE_UNIT_ID;
+    const unit = kind === "practice" ? null : findUnit(curriculum, unitId);
+    if ((kind !== "practice" && !unit) || !progress) throw new NotFoundError("Unit not found");
     // Resume an unfinished session on the same unit instead of starting over.
     const open = (await this.storage.listSessions(learnerId, courseId)).filter((s) => !s.endedAt && s.unitId === unitId && s.kind === kind).pop();
     if (open && Date.now() - lastActivity(open) < STALE_MS) return open;
-    let objectiveIds = unit.objectives.map((o) => o.id);
+    let objectiveIds = unit ? unit.objectives.map((o) => o.id) : pickPractice(curriculum, progress);
+    if (kind === "practice" && objectiveIds.length === 0) throw new NotFoundError("Finish at least one unit before practising.");
     if (kind === "review") {
       const due = dueReviews(curriculum, progress).find((d) => d.unit.id === unitId);
       if (due) objectiveIds = due.objectiveIds;
     }
     const session: Session = { id: shortId(), courseId, unitId, kind, objectiveIds, turns: [], startedAt: new Date().toISOString(), endedAt: null };
     await this.storage.saveSession(learnerId, session);
-    if (progress.units[unitId]?.status === "not_started") {
+    if (unit && progress.units[unitId]?.status === "not_started") {
       progress.units[unitId].status = "in_progress";
       await this.storage.saveProgress(learnerId, courseId, progress);
     }
@@ -290,7 +299,7 @@ ${revised.strategy}`);
   async sessionView(learnerId: string, courseId: string, sessionId: string) {
     const session = await this.getSession(learnerId, courseId, sessionId);
     const curriculum = await this.mustCurriculum(learnerId, courseId);
-    const unit = findUnit(curriculum, session.unitId);
+    const unit = sessionUnit(curriculum, session);
     if (!unit) throw new NotFoundError("Unit not found");
     return {
       session,
@@ -336,7 +345,7 @@ ${revised.strategy}`);
     const course = await this.mustCourse(learnerId, courseId);
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = (await this.storage.getProgress(learnerId, courseId))!;
-    const unit = findUnit(curriculum, session.unitId);
+    const unit = sessionUnit(curriculum, session);
     if (!unit) throw new NotFoundError("Unit not found");
     const profile = await this.storage.getProfile(learnerId, courseId);
     const journal = await this.storage.getJournal(learnerId, courseId);
@@ -379,7 +388,8 @@ ${revised.strategy}`);
     if (session.endedAt) return { session, review: null };
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = (await this.storage.getProgress(learnerId, courseId))!;
-    const unit = findUnit(curriculum, session.unitId)!;
+    const unit = sessionUnit(curriculum, session);
+    if (!unit) throw new NotFoundError("Unit not found");
     session.endedAt = new Date().toISOString();
 
     const learnerSpoke = session.turns.some((t) => t.role === "user");
@@ -389,7 +399,10 @@ ${revised.strategy}`);
     }
 
     const review = await this.llm.structured({ system: REVIEW_SYSTEM, user: reviewUser(unit, session), schema: SessionReviewSchema, effort: "medium", onUsage: this.meter(learnerId, courseId, "review") });
-    const updated = applyReview(progress, curriculum, unit.id, review, sessionMinutes(session));
+    const updated =
+      session.kind === "practice"
+        ? applyPractice(progress, session.objectiveIds, review, sessionMinutes(session))
+        : applyReview(progress, curriculum, unit.id, review, sessionMinutes(session));
     await this.storage.saveProgress(learnerId, courseId, updated);
 
     const profile = await this.storage.getProfile(learnerId, courseId);
@@ -400,7 +413,7 @@ ${revised.strategy}`);
       learnerId,
       courseId,
       [
-        `## ${session.endedAt.slice(0, 10)} · ${session.kind === "review" ? "Review" : "Lesson"}: ${unit.title}`,
+        `## ${session.endedAt.slice(0, 10)} · ${{ review: "Review", practice: "Practice", learn: "Lesson" }[session.kind]}: ${unit.title}`,
         "",
         review.summary,
         "",
@@ -415,6 +428,22 @@ ${revised.strategy}`);
     await this.storage.saveCourse({ ...course, status: allDone ? "completed" : "active", updatedAt: new Date().toISOString() });
     return { session, review };
   }
+}
+
+/** The unit a session teaches; for practice, a mixed pseudo unit of the chosen objectives. */
+function sessionUnit(curriculum: Curriculum, session: Session): Unit | undefined {
+  if (session.kind !== "practice") return findUnit(curriculum, session.unitId);
+  const byId = new Map(allUnits(curriculum).flatMap((u) => u.objectives.map((o) => [o.id, { ...o, text: `${o.text} (from: ${u.title})` }] as const)));
+  return {
+    id: PRACTICE_UNIT_ID,
+    title: "Mixed practice",
+    summary: "Varied problems across units you have studied",
+    objectives: session.objectiveIds.map((id) => byId.get(id)).filter((o): o is NonNullable<typeof o> => !!o),
+    prerequisites: [],
+    estimatedMinutes: 30,
+    priority: "core",
+    alreadyKnown: false,
+  };
 }
 
 /** Sessions idle this long are considered abandoned. */

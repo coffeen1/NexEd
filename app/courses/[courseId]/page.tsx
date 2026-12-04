@@ -17,6 +17,7 @@ type Overview = {
   placement: { questions: Question[]; results?: PlacementResult[] } | null;
   plan: {
     next: string | null;
+    practiceAvailable: boolean;
     reviews: { unitId: string; objectiveIds: string[] }[];
     stats: { unitsDone: number; unitsTotal: number; objectivesHeld: number; objectivesTotal: number; remainingMinutes: number; percent: number };
     usage: { totals: UsageTotals; byPurpose: Record<string, UsageTotals> };
@@ -97,7 +98,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
   const units = new Map(curriculum.modules.flatMap((m) => m.units).map((u) => [u.id, u]));
   const next = plan.next ? units.get(plan.next) : undefined;
 
-  async function start(unit: Unit, kind: "learn" | "review") {
+  async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice") {
     setBusy(unit.id + kind);
     try {
       const { session } = await api<{ session: Session }>(`/api/courses/${courseId}/sessions`, { unitId: unit.id, kind });
@@ -166,6 +167,16 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
         </div>
       ) : (
         data.course.status === "completed" && <div className="card"><h3>🎉 Curriculum complete</h3><p className="muted">Keep doing your reviews to hold on to it.</p></div>
+      )}
+
+      {plan.practiceAvailable && (
+        <div className="card">
+          <h3>Mixed practice</h3>
+          <p className="muted small">Varied problems across what you’ve already learned, weakest areas first. Spotting which idea applies is what makes knowledge usable.</p>
+          <button className="btn btn-small btn-ghost" disabled={!!busy} onClick={() => start({ id: "practice" }, "practice")}>
+            {busy === "practicepractice" ? "Starting…" : "Practice now"}
+          </button>
+        </div>
       )}
 
       <h2>Your curriculum</h2>

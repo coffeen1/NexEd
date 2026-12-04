@@ -122,7 +122,10 @@ export type Course = {
 
 export type ChatTurn = { role: "user" | "assistant"; content: string; at: string };
 
-export type SessionKind = "learn" | "review";
+export type SessionKind = "learn" | "review" | "practice";
+
+/** Practice sessions mix objectives from several units; they use this pseudo unit id. */
+export const PRACTICE_UNIT_ID = "practice";
 
 export type Session = {
   id: string;

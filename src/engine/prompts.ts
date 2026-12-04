@@ -91,7 +91,9 @@ export function tutorContext(args: {
   const mode =
     session.kind === "review"
       ? "This is a SPACED REVIEW session. The learner has studied these objectives before. Use quick retrieval questions first; only re-explain what they get wrong. Keep it brisk."
-      : "This is a LEARNING session for this unit.";
+      : session.kind === "practice"
+        ? "This is a MIXED PRACTICE session drawing on several units the learner has already studied. Pose one realistic problem at a time, without naming which objective or unit it tests, so the learner has to recognise what knowledge applies. Mix objectives between problems instead of grouping them. Give hints before answers, then a short debrief. Vary the scenarios."
+        : "This is a LEARNING session for this unit.";
   return `<course>
 ${describeRequest(request)}
 Curriculum: ${curriculum.title}
