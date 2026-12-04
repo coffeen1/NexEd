@@ -95,6 +95,10 @@ export const CurriculumSchema = z.object({
             .describe(
               "Always set. The kind of knowledge this unit teaches, which changes how it is best taught: math_procedural (calculations, methods, formal problem solving), conceptual (explaining how something works: sciences, economics, theory), coding, language (a foreign language), writing (composition, argument), case_judgment (applied professional decisions on cases: business, law, medicine, investing, design), factual (facts, terms, dates, classifications to remember)",
             ),
+          timeSensitive: z
+            .boolean()
+            .optional()
+            .describe("True if this unit depends on facts that change over time or by place: tax rules, laws, software versions, prices, clinical guidelines"),
           alreadyKnown: z
             .boolean()
             .describe("True if placement shows the learner already holds this; it will be offered as a quick review only"),

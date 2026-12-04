@@ -24,7 +24,7 @@ import { demonstratedObjectives } from "./markers";
 import { ITEM_CHECK_SYSTEM, ItemCheckSchema, finalizeItems, itemCheckUser, type ChoiceItem, type ItemCheck } from "./quiz-quality";
 import { verifyReviewEvidence } from "./review-evidence";
 import { DiagnosisFilter } from "./diagnosis";
-import { learnerHistory, sessionDomains, daysSinceLastSession } from "./learner-history";
+import { learnerHistory, sessionDomains, sessionTimeSensitive, daysSinceLastSession } from "./learner-history";
 import { attemptsOf, predictionQuality, wheelSpinning, type EventLog, type LearningEvent } from "./events";
 import {
   LESSON_PLAN_SYSTEM,
@@ -555,6 +555,7 @@ ${revised.strategy}`);
         new Date(session.startedAt),
       ),
       domains: sessionDomains(curriculum, session),
+      timeSensitive: sessionTimeSensitive(curriculum, session),
       daysAway: daysSinceLastSession(await this.storage.listSessions(learnerId, courseId), session.id, new Date(session.startedAt)),
     });
     // The first user message carries the course state; the conversation follows.
