@@ -4,19 +4,38 @@ import { FakeLLM } from "./engine/fake-llm";
 import { AnthropicLLM, type LLM } from "./engine/llm";
 import { ConflictError, NexEd, NotFoundError } from "./engine/service";
 import { FileStorage } from "./storage/file-storage";
+import { ChatGPTAuthError, isChatGPTSignInAllowed, type PendingSignIn } from "./providers/chatgpt-auth";
+import { ChatGPTLLM, ChatGPTTokens, ChatGPTUsageLimitError } from "./providers/chatgpt-llm";
+import { ProviderRouter } from "./providers/router";
+import { SettingsStore } from "./providers/settings";
 
 /**
  * Composition root. Self-hosted: one local learner, file storage, your own key.
  * A hosted build swaps these three lines for auth, a DB-backed Storage and a
  * metered LLM; nothing else changes.
  */
-const g = globalThis as unknown as { __nexed?: NexEd };
+type Providers = { settings: SettingsStore; tokens: ChatGPTTokens; pending: Map<string, PendingSignIn> };
+const g = globalThis as unknown as { __nexed?: NexEd; __providers?: Providers };
+
+const dataDir = () => path.resolve(process.env.NEXED_DATA_DIR || "./data");
+
+/** Provider settings and the ChatGPT sign-in state for this installation. */
+export function providers(): Providers {
+  if (!g.__providers) {
+    const settings = SettingsStore.forDataDir(dataDir());
+    g.__providers = { settings, tokens: new ChatGPTTokens(settings), pending: new Map() };
+  }
+  return g.__providers;
+}
 
 export function app(): NexEd {
   if (!g.__nexed) {
-    const storage = new FileStorage(path.resolve(process.env.NEXED_DATA_DIR || "./data"));
-    const llm: LLM = process.env.NEXED_FAKE_LLM === "1" ? new FakeLLM() : new AnthropicLLM();
-    g.__nexed = new NexEd(storage, llm);
+    const storage = new FileStorage(dataDir());
+    const anthropic: LLM = process.env.NEXED_FAKE_LLM === "1" ? new FakeLLM() : new AnthropicLLM();
+    const { settings, tokens } = providers();
+    // Hosted installs can't use plan sign-in without OpenAI's approval, so they stay on the API.
+    const chatgpt: LLM = isChatGPTSignInAllowed() ? new ChatGPTLLM(tokens) : anthropic;
+    g.__nexed = new NexEd(storage, new ProviderRouter(settings, { anthropic, chatgpt }));
   }
   return g.__nexed;
 }
@@ -30,6 +49,8 @@ export async function currentLearnerId(_req?: Request): Promise<string> {
 export function describeError(e: unknown): { status: number; message: string } {
   if (e instanceof NotFoundError) return { status: 404, message: e.message };
   if (e instanceof ConflictError) return { status: 409, message: e.message };
+  if (e instanceof ChatGPTAuthError) return { status: 401, message: e.message };
+  if (e instanceof ChatGPTUsageLimitError) return { status: 429, message: e.message };
   if (e instanceof Anthropic.AuthenticationError)
     return { status: 502, message: "NexEd can't reach the AI model: the API key is missing or invalid. Set ANTHROPIC_API_KEY in .env.local and restart." };
   if (e instanceof Anthropic.PermissionDeniedError) return { status: 502, message: "The API key doesn't have access to the configured model (NEXED_MODEL)." };

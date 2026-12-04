@@ -19,6 +19,16 @@ cp .env.example .env.local      # add your ANTHROPIC_API_KEY (or run `ant auth l
 npm run dev                     # http://localhost:3000
 ```
 
+### Use your own AI account
+
+Open **AI account** in the top bar to choose what powers the tutor:
+
+- **ChatGPT Plus or Pro**: click *Continue with ChatGPT*, sign in on openai.com and approve plan usage. NexEd then runs on your ChatGPT plan through OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) flow (OAuth with PKCE; no API key, and tokens stay in `data/settings/provider.json`). Usage counts against your plan's limits and shows as $0 in cost tracking. Open NexEd on the machine it runs on, since OpenAI redirects back to `127.0.0.1`. OpenAI allows this for open-source and self-hosted apps only, so it is turned off when `NEXED_HOSTED=1`.
+- **Anthropic API**: `ant auth login` (Claude Console) or `ANTHROPIC_API_KEY`, billed per token.
+- **Claude Pro or Max can't be connected.** Anthropic doesn't allow third-party apps to offer Claude.ai login or use subscription plan limits ([policy](https://code.claude.com/docs/en/legal-and-compliance)), so Claude access goes through the API.
+
+You can switch at any time; courses and memory are unaffected.
+
 Try it without an API key (canned demo responses):
 
 ```bash
@@ -85,10 +95,10 @@ The engine never touches the filesystem, the user, or a specific model directly.
 | Seam | Self-hosted (today) | Hosted service |
 | --- | --- | --- |
 | `Storage` | `FileStorage` memory folder | Postgres/S3 implementation of the same interface |
-| `LLM` | your own API key | managed key, usage metering, per-plan model choice |
+| `LLM` | your own API key or ChatGPT plan (`ProviderRouter`) | managed key, usage metering, per-plan model choice |
 | `currentLearnerId` | single local learner | the signed-in user |
 
-So the same codebase can ship as an open-source app, a paid hosted service, or both (open core).
+So the same codebase can ship as an open-source app, a paid hosted service, or both (open core). A hosted or paid NexEd that wants to offer "Continue with ChatGPT" must apply to OpenAI first; until then set `NEXED_HOSTED=1`.
 
 ## Credits
 
