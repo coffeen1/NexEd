@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { isHosted } from "../platform/hosting";
 import type { ChatGPTConnection } from "./settings";
 
 /**
@@ -23,7 +24,7 @@ const PLAN_SCOPE = "chatgpt.tokens.use.direct";
 export function isChatGPTSignInAllowed(): boolean {
   // OpenAI allows this flow for open-source and locally hosted apps. A paid or
   // remotely hosted NexEd needs OpenAI's approval first, so hosted mode is off.
-  return process.env.NEXED_HOSTED !== "1";
+  return !isHosted();
 }
 
 const b64url = (buf: Buffer) => buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");

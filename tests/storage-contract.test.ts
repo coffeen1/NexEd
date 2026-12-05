@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { Course, Session } from "../src/engine/types";
-import { FileStorage } from "../src/storage/file-storage";
+import { MemoryDocStore } from "../src/storage/doc-store";
+import { FileStorage, FolderStorage } from "../src/storage/file-storage";
 import { MemoryStorage } from "../src/storage/memory-storage";
 import type { Storage } from "../src/storage/storage";
 
@@ -14,6 +15,8 @@ import type { Storage } from "../src/storage/storage";
  */
 const implementations: [string, () => Promise<{ storage: Storage; done: () => Promise<void> }>][] = [
   ["MemoryStorage", async () => ({ storage: new MemoryStorage(), done: async () => {} })],
+  // The folder layout on a key-value store, as the hosted build uses it with Vercel Blob.
+  ["FolderStorage(MemoryDocStore)", async () => ({ storage: new FolderStorage(new MemoryDocStore()), done: async () => {} })],
   [
     "FileStorage",
     async () => {

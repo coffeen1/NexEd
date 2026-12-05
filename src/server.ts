@@ -4,7 +4,9 @@ import path from "node:path";
 import { FakeLLM } from "./engine/fake-llm";
 import { AnthropicLLM, type LLM } from "./engine/llm";
 import { ConflictError, NexEd, NotFoundError } from "./engine/service";
-import { FileStorage } from "./storage/file-storage";
+import { BlobDocStore, hasBlobStore } from "./storage/blob-doc-store";
+import { FsDocStore, type DocStore } from "./storage/doc-store";
+import { FolderStorage } from "./storage/file-storage";
 import { ChatGPTAuthError, isChatGPTSignInAllowed, type PendingSignIn } from "./providers/chatgpt-auth";
 import { ChatGPTLLM, ChatGPTTokens, ChatGPTUsageLimitError } from "./providers/chatgpt-llm";
 import { ProviderRouter } from "./providers/router";
@@ -23,10 +25,18 @@ const g = globalThis as unknown as { __nexed?: NexEd; __providers?: Providers };
 
 const dataDir = () => path.resolve(process.env.NEXED_DATA_DIR || "./data");
 
+/**
+ * Where the memory folder lives: a private Vercel Blob store when one is
+ * connected (hosted; serverless disks don't persist), otherwise ./data.
+ */
+function docStore(): DocStore {
+  return hasBlobStore() ? new BlobDocStore() : new FsDocStore(dataDir());
+}
+
 /** Provider settings and the ChatGPT sign-in state for this installation. */
 export function providers(): Providers {
   if (!g.__providers) {
-    const settings = SettingsStore.forDataDir(dataDir());
+    const settings = new SettingsStore(docStore());
     g.__providers = { settings, tokens: new ChatGPTTokens(settings), pending: new Map() };
   }
   return g.__providers;
@@ -34,7 +44,7 @@ export function providers(): Providers {
 
 export function app(): NexEd {
   if (!g.__nexed) {
-    const storage = new FileStorage(dataDir());
+    const storage = new FolderStorage(docStore());
     const anthropic: LLM = isDemoMode() ? new FakeLLM() : new AnthropicLLM();
     const { settings, tokens } = providers();
     // Hosted installs can't use plan sign-in without OpenAI's approval, so they stay on the API.
