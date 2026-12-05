@@ -29,7 +29,7 @@ export default function MemoryPage() {
     <>
       <p><Link href={`/courses/${courseId}`}>← Course</Link></p>
       <h1>Memory{memory ? `: ${memory.topic}` : ""}</h1>
-      <p className="muted">Everything NexEd remembers about you for this course. These are plain files in <code>data/learners/local/courses/{courseId}/</code>, so you can read, back up or edit them.</p>
+      <p className="muted">Everything NexEd remembers about you for this course. These are plain files in the course&apos;s memory folder (<code>data/learners/local/courses/{courseId}/</code> when you run NexEd yourself), so you can read, back up or edit them.</p>
       <div className="tabs">
         {TABS.map((t) => (
           <button key={t.key} className={`tab${t.key === tab ? " active" : ""}`} onClick={() => setTab(t.key)}>{t.label}</button>

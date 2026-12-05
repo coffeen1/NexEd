@@ -13,7 +13,7 @@ src/engine/          the learning loop (no IO except through ports)
   prompts.ts         every prompt
   llm.ts             LLM port + Anthropic implementation
 src/providers/       ProviderRouter: Anthropic API or the learner's ChatGPT plan
-src/storage/         Storage port; FileStorage (memory folder), MemoryStorage (tests/evals)
+src/storage/         Storage port; FolderStorage (memory folder) on a DocStore: local files or Vercel Blob; MemoryStorage (tests/evals)
 src/platform/        ports a hosted service swaps out
   identity.ts        who is learning          (self-hosted: LocalIdentity → "local")
   entitlements.ts    may this AI call run?    (self-hosted: Unlimited)
@@ -32,6 +32,7 @@ Order matters: each step ships on its own.
 - **Work:** implement `Identity` from the auth session; throw `UnauthorizedError` (→ 401) when signed out; Next.js middleware redirects signed-out users to sign-in. Every storage call is already scoped by learner id.
 
 ### 2. Database instead of files
+- **Interim (prototype on Vercel):** `FolderStorage` over `BlobDocStore` keeps the memory folder in a private Vercel Blob store, chosen automatically when `BLOB_STORE_ID`/`BLOB_READ_WRITE_TOKEN` is set. It has no cross-instance locking, so it suits a handful of testers sharing one password, not real accounts.
 - **Choice:** Postgres (Neon or Supabase) with Drizzle ORM.
 - **Work:** `PostgresStorage implements Storage`, added to the shared contract tests in `tests/storage-contract.test.ts` so it must behave exactly like the file and memory versions. `PostgresLocks implements Locks` with `pg_advisory_xact_lock(hashtext(key))`, required once more than one server instance runs.
 - **Schema sketch:**

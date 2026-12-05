@@ -1,13 +1,13 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
 import { curriculumToMarkdown } from "../engine/scheduler";
 import type { Course, Curriculum, LearnerProfile, PlacementQuiz, PlacementResult, Progress, Session } from "../engine/types";
+import { FsDocStore, type DocStore } from "./doc-store";
 import type { Storage } from "./storage";
 
 /**
- * The learner "memory folder". Layout per course:
+ * The learner "memory folder", on any DocStore (local disk or Vercel Blob).
+ * Layout per course:
  *
- *   <root>/learners/<learnerId>/courses/<courseId>/
+ *   learners/<learnerId>/courses/<courseId>/
  *     course.json        request + status
  *     placement.json     placement quiz and graded results
  *     curriculum.json    the plan (machine readable)
@@ -22,136 +22,112 @@ import type { Storage } from "./storage";
  *     strategy.json      teaching-strategy evidence: what has helped this learner recall later
  *     lesson-plans/<unit>.json  hidden, verified answer keys the tutor teaches from
  */
-export class FileStorage implements Storage {
-  constructor(private readonly root: string) {}
+export class FolderStorage implements Storage {
+  constructor(private readonly docs: DocStore) {}
 
   private safe(id: string): string {
     if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error(`Invalid id: ${id}`);
     return id;
   }
 
+  private coursesDir(learnerId: string) {
+    return `learners/${this.safe(learnerId)}/courses`;
+  }
+
   private courseDir(learnerId: string, courseId: string) {
-    return path.join(this.root, "learners", this.safe(learnerId), "courses", this.safe(courseId));
+    return `${this.coursesDir(learnerId)}/${this.safe(courseId)}`;
   }
 
-  private async readJson<T>(file: string): Promise<T | null> {
-    try {
-      return JSON.parse(await fs.readFile(file, "utf8")) as T;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw e;
-    }
+  private async readJson<T>(key: string): Promise<T | null> {
+    const text = await this.docs.read(key);
+    return text === null ? null : (JSON.parse(text) as T);
   }
 
-  private async readText(file: string): Promise<string> {
-    try {
-      return await fs.readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return "";
-      throw e;
-    }
+  private async readText(key: string): Promise<string> {
+    return (await this.docs.read(key)) ?? "";
   }
 
-  /** Write via temp file + rename so a crash never leaves half a file. */
-  private async write(file: string, data: string) {
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, data, "utf8");
-    await fs.rename(tmp, file);
+  private write(key: string, data: string) {
+    return this.docs.write(key, data);
   }
 
-  private writeJson(file: string, value: unknown) {
-    return this.write(file, JSON.stringify(value, null, 2) + "\n");
+  private writeJson(key: string, value: unknown) {
+    return this.write(key, JSON.stringify(value, null, 2) + "\n");
   }
 
   async listCourses(learnerId: string): Promise<Course[]> {
-    const dir = path.join(this.root, "learners", this.safe(learnerId), "courses");
-    let ids: string[] = [];
-    try {
-      ids = await fs.readdir(dir);
-    } catch {
-      return [];
-    }
-    const courses = await Promise.all(ids.map((id) => this.readJson<Course>(path.join(dir, id, "course.json"))));
+    const dir = this.coursesDir(learnerId);
+    const ids = await this.docs.list(dir);
+    const courses = await Promise.all(ids.map((id) => this.readJson<Course>(`${dir}/${id}/course.json`)));
     return courses.filter((c): c is Course => !!c).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   getCourse(learnerId: string, courseId: string) {
-    return this.readJson<Course>(path.join(this.courseDir(learnerId, courseId), "course.json"));
+    return this.readJson<Course>(`${this.courseDir(learnerId, courseId)}/course.json`);
   }
 
   saveCourse(course: Course) {
-    return this.writeJson(path.join(this.courseDir(course.learnerId, course.id), "course.json"), course);
+    return this.writeJson(`${this.courseDir(course.learnerId, course.id)}/course.json`, course);
   }
 
   getPlacement(learnerId: string, courseId: string) {
-    return this.readJson<{ quiz: PlacementQuiz; results?: PlacementResult[] }>(
-      path.join(this.courseDir(learnerId, courseId), "placement.json"),
-    );
+    return this.readJson<{ quiz: PlacementQuiz; results?: PlacementResult[] }>(`${this.courseDir(learnerId, courseId)}/placement.json`);
   }
 
   savePlacement(learnerId: string, courseId: string, data: { quiz: PlacementQuiz; results?: PlacementResult[] }) {
-    return this.writeJson(path.join(this.courseDir(learnerId, courseId), "placement.json"), data);
+    return this.writeJson(`${this.courseDir(learnerId, courseId)}/placement.json`, data);
   }
 
   getCurriculum(learnerId: string, courseId: string) {
-    return this.readJson<Curriculum>(path.join(this.courseDir(learnerId, courseId), "curriculum.json"));
+    return this.readJson<Curriculum>(`${this.courseDir(learnerId, courseId)}/curriculum.json`);
   }
 
   async saveCurriculum(learnerId: string, courseId: string, curriculum: Curriculum) {
     const dir = this.courseDir(learnerId, courseId);
-    await this.writeJson(path.join(dir, "curriculum.json"), curriculum);
-    await this.write(path.join(dir, "curriculum.md"), curriculumToMarkdown(curriculum));
+    await this.writeJson(`${dir}/curriculum.json`, curriculum);
+    await this.write(`${dir}/curriculum.md`, curriculumToMarkdown(curriculum));
   }
 
   getProgress(learnerId: string, courseId: string) {
-    return this.readJson<Progress>(path.join(this.courseDir(learnerId, courseId), "progress.json"));
+    return this.readJson<Progress>(`${this.courseDir(learnerId, courseId)}/progress.json`);
   }
 
   saveProgress(learnerId: string, courseId: string, progress: Progress) {
-    return this.writeJson(path.join(this.courseDir(learnerId, courseId), "progress.json"), progress);
+    return this.writeJson(`${this.courseDir(learnerId, courseId)}/progress.json`, progress);
   }
 
   getProfile(learnerId: string, courseId: string) {
-    return this.readText(path.join(this.courseDir(learnerId, courseId), "profile.md"));
+    return this.readText(`${this.courseDir(learnerId, courseId)}/profile.md`);
   }
 
   saveProfile(learnerId: string, courseId: string, profile: LearnerProfile) {
-    return this.write(path.join(this.courseDir(learnerId, courseId), "profile.md"), profile);
+    return this.write(`${this.courseDir(learnerId, courseId)}/profile.md`, profile);
   }
 
   getSession(learnerId: string, courseId: string, sessionId: string) {
-    return this.readJson<Session>(path.join(this.courseDir(learnerId, courseId), "sessions", `${this.safe(sessionId)}.json`));
+    return this.readJson<Session>(`${this.courseDir(learnerId, courseId)}/sessions/${this.safe(sessionId)}.json`);
   }
 
   saveSession(learnerId: string, session: Session) {
-    return this.writeJson(
-      path.join(this.courseDir(learnerId, session.courseId), "sessions", `${this.safe(session.id)}.json`),
-      session,
-    );
+    return this.writeJson(`${this.courseDir(learnerId, session.courseId)}/sessions/${this.safe(session.id)}.json`, session);
   }
 
   async listSessions(learnerId: string, courseId: string): Promise<Session[]> {
-    const dir = path.join(this.courseDir(learnerId, courseId), "sessions");
-    let files: string[] = [];
-    try {
-      files = (await fs.readdir(dir)).filter((f) => f.endsWith(".json"));
-    } catch {
-      return [];
-    }
-    const sessions = await Promise.all(files.map((f) => this.readJson<Session>(path.join(dir, f))));
+    const dir = `${this.courseDir(learnerId, courseId)}/sessions`;
+    const files = (await this.docs.list(dir)).filter((f) => f.endsWith(".json"));
+    const sessions = await Promise.all(files.map((f) => this.readJson<Session>(`${dir}/${f}`)));
     return sessions.filter((s): s is Session => !!s).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   }
 
   async appendJournal(learnerId: string, courseId: string, markdown: string) {
-    const file = path.join(this.courseDir(learnerId, courseId), "journal.md");
-    const prev = await this.readText(file);
-    await this.write(file, (prev || "# Learning journal\n") + "\n" + markdown.trim() + "\n");
+    const key = `${this.courseDir(learnerId, courseId)}/journal.md`;
+    const prev = await this.readText(key);
+    await this.write(key, (prev || "# Learning journal\n") + "\n" + markdown.trim() + "\n");
   }
 
   private docPath(learnerId: string, courseId: string, name: string) {
     const parts = name.split("/").map((p) => this.safe(p));
-    return path.join(this.courseDir(learnerId, courseId), ...parts) + ".json";
+    return `${this.courseDir(learnerId, courseId)}/${parts.join("/")}.json`;
   }
 
   getDoc<T>(learnerId: string, courseId: string, name: string) {
@@ -163,6 +139,13 @@ export class FileStorage implements Storage {
   }
 
   getJournal(learnerId: string, courseId: string) {
-    return this.readText(path.join(this.courseDir(learnerId, courseId), "journal.md"));
+    return this.readText(`${this.courseDir(learnerId, courseId)}/journal.md`);
+  }
+}
+
+/** The self-hosted default: the memory folder as plain files under `root`. */
+export class FileStorage extends FolderStorage {
+  constructor(root: string) {
+    super(new FsDocStore(root));
   }
 }

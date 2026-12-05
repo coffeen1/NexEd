@@ -67,6 +67,17 @@ data/learners/<learner>/courses/<course>/
 
 You can also read the profile, journal and plan in the app from a course's **Memory** page.
 
+## Deploy to Vercel (hosted prototype)
+
+1. Import the repo in Vercel (framework: Next.js, production branch: `main`). Pushes to `main` deploy to production and every pull request gets a preview URL.
+2. In the project's **Storage** tab, create a **Blob** store with **Private** access and connect it to the project. NexEd then keeps the memory folder there (same layout as `data/`), because a serverless disk doesn't persist.
+3. In **Settings → Environment Variables**, add:
+   - `ANTHROPIC_API_KEY`: your Claude API key.
+   - `NEXED_ACCESS_PASSWORD`: a password you share with testers. Every page and API call asks for it once (remembered for 30 days). Hosted deployments without it refuse all requests, so nobody can spend your AI credits by finding the URL.
+4. Redeploy.
+
+On Vercel, hosted mode is on automatically (`VERCEL=1`, or set `NEXED_HOSTED=1` elsewhere): ChatGPT plan sign-in is off and the access password is required. Everyone who knows the password shares one learner, which is fine for a prototype; real accounts come with Auth.js (see `docs/ARCHITECTURE.md`).
+
 ## How it works
 
 See [docs/LEARNING-SCIENCE.md](docs/LEARNING-SCIENCE.md) for the teaching method and how it is measured, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the code layout and the plan for a hosted service (accounts, database, payments).

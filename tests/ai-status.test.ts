@@ -6,6 +6,7 @@ import type { LLM } from "../src/engine/llm";
 import { NexEd } from "../src/engine/service";
 import { CourseRequestSchema } from "../src/engine/types";
 import { ProviderRouter } from "../src/providers/router";
+import { MemoryDocStore } from "../src/storage/doc-store";
 import { DEFAULT_SETTINGS, type ProviderSettings, SettingsStore } from "../src/providers/settings";
 import { aiStatusFrom, NoAIAccountError } from "../src/providers/status";
 import { describeError } from "../src/server";
@@ -53,7 +54,7 @@ test("the router refuses every call before reaching a model when no AI is connec
       called = true;
     },
   };
-  const router = new ProviderRouter(new SettingsStore("/nonexistent/provider.json"), { anthropic: spy, chatgpt: spy }, async () => {
+  const router = new ProviderRouter(new SettingsStore(new MemoryDocStore()), { anthropic: spy, chatgpt: spy }, async () => {
     throw new NoAIAccountError();
   });
   const app = new NexEd(new MemoryStorage(), router);
