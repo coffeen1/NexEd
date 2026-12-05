@@ -164,6 +164,8 @@ export type Course = {
   demo?: boolean;
   /** "Study for my class" mode: the class this course is for (src/class). */
   class?: ClassInfo;
+  /** A catch-up course built to fill the prerequisites of another course (orientation.ts). */
+  prepFor?: { courseId: string; title: string };
   createdAt: string;
   updatedAt: string;
 };
