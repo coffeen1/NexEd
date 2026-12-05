@@ -9,7 +9,7 @@ import { Explainer } from "@/components/Explainer";
 import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
 import { preferredVoice, studioNarrator, warmUpNarrator } from "@/lib/narrator";
-import type { LessonProgress, PublicLesson, SelfRating } from "@/src/engine/lesson";
+import type { LessonProgress, LessonQuestion, PublicLesson, SelfRating } from "@/src/engine/lesson";
 import type { Session } from "@/src/engine/types";
 
 type Feedback = { kind: "choice" | "recall"; correctIndex: number | null; explanation: string; keyPoints: string[] };
@@ -24,13 +24,17 @@ type LessonView = {
   quizFeedback: QuizFeedback | null;
 };
 
-/** A section is done once its check is answered (own-words answers also need a self-rating). */
-const sectionDone = (v: LessonView, id: string) => {
-  const a = v.progress.checks[id];
+type Section = PublicLesson["sections"][number];
+
+/** A part is done once its check is answered (own-words answers also need a self-rating), or, with no check, once the learner moves on. */
+const sectionDone = (v: LessonView, s: Section) => {
+  if (!s.check) return !!v.progress.read?.[s.id];
+  const a = v.progress.checks[s.id];
   if (!a) return false;
-  const kind = v.lesson.sections.find((s) => s.id === id)?.check.kind;
-  return kind === "choice" || !!a.selfRating;
+  return s.check.kind === "choice" || !!a.selfRating;
 };
+
+const md = (text: string) => <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>;
 
 export default function LessonPage() {
   const { courseId, unitId } = useParams<{ courseId: string; unitId: string }>();
@@ -59,7 +63,7 @@ export default function LessonPage() {
   if (!view)
     return (
       <div className="card">
-        <p><span className="spinner" />Preparing your lesson: a short reading, narrated explainers and questions along the way.</p>
+        <p><span className="spinner" />Preparing your lesson: the big picture, full explanations with worked examples, and narrated explainers.</p>
         <p className="small muted">The first time you open a unit this takes a minute or two while the answer key is written and double-checked.</p>
       </div>
     );
@@ -68,12 +72,14 @@ export default function LessonPage() {
 
 function LessonBody({ courseId, url, view, setView }: { courseId: string; url: string; view: LessonView; setView: (v: LessonView) => void }) {
   const { lesson, unit } = view;
-  const doneCount = lesson.sections.filter((s) => sectionDone(view, s.id)).length;
+  const doneCount = lesson.sections.filter((s) => sectionDone(view, s)).length;
   // Sections unlock one at a time: the current one is the first not yet done.
   const shown = lesson.sections.slice(0, Math.min(lesson.sections.length, doneCount + 1));
   const allSections = doneCount === lesson.sections.length;
   const steps = lesson.sections.length + 2;
   const stepsDone = doneCount + (view.progress.recall ? 1 : 0) + (view.progress.quiz ? 1 : 0);
+  const questions = view.progress.questions ?? [];
+  const onAsked = (q: LessonQuestion) => setView({ ...view, progress: { ...view.progress, questions: [...questions, q] } });
   const lastRef = useRef<HTMLDivElement>(null);
   const prevDone = useRef(doneCount);
 
@@ -106,31 +112,85 @@ function LessonBody({ courseId, url, view, setView }: { courseId: string; url: s
       </details>
 
       <div className="card hook">
-        <p className="small muted" style={{ margin: 0 }}>Think first</p>
+        <p className="small muted" style={{ margin: 0 }}>Why this matters</p>
         <p style={{ marginBottom: 0 }}><strong>{lesson.hook}</strong></p>
       </div>
+
+      {lesson.overview && (
+        <div className="card lesson-section">
+          <p className="small muted" style={{ margin: 0 }}>Start here</p>
+          <h2 style={{ marginTop: 4 }}>The big picture</h2>
+          <div className="lesson-body">{md(lesson.overview)}</div>
+          {lesson.keyTerms.length > 0 && (
+            <details className="key-terms">
+              <summary>Key terms in this lesson ({lesson.keyTerms.length})</summary>
+              <dl>
+                {lesson.keyTerms.map((k) => (
+                  <div key={k.term}><dt>{k.term}</dt><dd>{k.definition}</dd></div>
+                ))}
+              </dl>
+            </details>
+          )}
+          <AskBox url={url} sectionId={null} questions={questions} onAsked={onAsked} />
+        </div>
+      )}
 
       {shown.map((s, i) => (
         <div key={s.id} ref={i === shown.length - 1 ? lastRef : undefined} className="card lesson-section">
           <p className="small muted" style={{ margin: 0 }}>Part {i + 1} of {lesson.sections.length}</p>
           <h2 style={{ marginTop: 4 }}>{s.heading}</h2>
           {s.explainer.length > 0 && <Explainer scenes={s.explainer} />}
-          <div className="lesson-body">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{s.body}</ReactMarkdown>
-          </div>
-          <CheckCard
-            url={url}
-            sectionId={s.id}
-            check={s.check}
-            answer={view.progress.checks[s.id]}
-            feedback={view.feedback[s.id]}
-            isLast={i === lesson.sections.length - 1}
-            onAnswered={(answer, feedback) =>
-              setView({ ...view, progress: { ...view.progress, checks: { ...view.progress.checks, [s.id]: answer } }, feedback: { ...view.feedback, [s.id]: feedback } })
-            }
-          />
+          <div className="lesson-body">{md(s.body)}</div>
+          <WorkedExampleCard example={s.workedExample} />
+          {s.analogy && (
+            <div className="callout">
+              <p className="callout-label">💡 Think of it like this</p>
+              <div className="lesson-body">{md(s.analogy)}</div>
+            </div>
+          )}
+          {s.pitfalls.length > 0 && (
+            <div className="callout warn">
+              <p className="callout-label">⚠️ Common mistakes</p>
+              <ul>{s.pitfalls.map((p, j) => <li key={j}>{md(p)}</li>)}</ul>
+            </div>
+          )}
+          {s.inPractice && (
+            <div className="callout">
+              <p className="callout-label">🌍 In the real world</p>
+              <div className="lesson-body">{md(s.inPractice)}</div>
+            </div>
+          )}
+          <AskBox url={url} sectionId={s.id} questions={questions} onAsked={onAsked} />
+          {s.check ? (
+            <CheckCard
+              url={url}
+              sectionId={s.id}
+              check={s.check}
+              answer={view.progress.checks[s.id]}
+              feedback={view.feedback[s.id]}
+              isLast={i === lesson.sections.length - 1}
+              onAnswered={(answer, feedback) =>
+                setView({ ...view, progress: { ...view.progress, checks: { ...view.progress.checks, [s.id]: answer } }, feedback: { ...view.feedback, [s.id]: feedback } })
+              }
+            />
+          ) : (
+            <ContinueButton
+              url={url}
+              sectionId={s.id}
+              done={!!view.progress.read?.[s.id]}
+              isLast={i === lesson.sections.length - 1}
+              onDone={(read) => setView({ ...view, progress: { ...view.progress, read } })}
+            />
+          )}
         </div>
       ))}
+
+      {allSections && lesson.connections && (
+        <div className="card lesson-section">
+          <h2 style={{ marginTop: 0 }}>Putting it together</h2>
+          <div className="lesson-body">{md(lesson.connections)}</div>
+        </div>
+      )}
 
       {allSections && (
         <div ref={doneCount === lesson.sections.length && !view.progress.recall ? lastRef : undefined}>
@@ -142,10 +202,116 @@ function LessonBody({ courseId, url, view, setView }: { courseId: string; url: s
   );
 }
 
+function WorkedExampleCard({ example }: { example: Section["workedExample"] }) {
+  if (!example.steps.length) return null;
+  return (
+    <div className="worked">
+      <p className="callout-label">✏️ Worked example{example.title ? `: ${example.title}` : ""}</p>
+      {example.problem && <div className="lesson-body">{md(example.problem)}</div>}
+      <ol className="worked-steps">
+        {example.steps.map((st, j) => (
+          <li key={j}>
+            <div className="lesson-body">{md(st.work)}</div>
+            <div className="why small">Why: {st.why}</div>
+          </li>
+        ))}
+      </ol>
+      {example.result && <div className="lesson-body worked-result">{md(example.result)}</div>}
+    </div>
+  );
+}
+
+const ASK_PRESETS = ["Explain it another way", "Give me another example", "Why does this work?", "Explain it more simply"];
+
+/** Ask about this part: the tutor answers right here, without leaving the lesson. */
+function AskBox({ url, sectionId, questions, onAsked }: { url: string; sectionId: string | null; questions: LessonQuestion[]; onAsked: (q: LessonQuestion) => void }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const mine = questions.filter((q) => q.sectionId === sectionId);
+
+  async function ask(question: string) {
+    setBusy(question);
+    setError("");
+    try {
+      const q = await api<LessonQuestion>(url, { action: "ask", sectionId, question });
+      onAsked(q);
+      setText("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <div className="ask">
+      {mine.map((q, j) => (
+        <div key={j} className="ask-answer">
+          <p className="small" style={{ margin: 0 }}><strong>You asked:</strong> {q.question}</p>
+          <div className="lesson-body">{md(q.answer)}</div>
+        </div>
+      ))}
+      {!open && !mine.length ? (
+        <button type="button" className="linklike small" onClick={() => setOpen(true)}>💬 Ask a question about this {sectionId ? "part" : "lesson"}</button>
+      ) : (
+        <>
+          <div className="ask-presets">
+            {ASK_PRESETS.map((p) => (
+              <button key={p} type="button" className="tab small" disabled={!!busy} onClick={() => ask(p)}>{busy === p ? "Thinking…" : p}</button>
+            ))}
+          </div>
+          <form
+            className="ask-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (text.trim()) ask(text.trim());
+            }}
+          >
+            <input placeholder="Or type your own question…" value={text} onChange={(e) => setText(e.target.value)} disabled={!!busy} />
+            <button className="btn btn-small" disabled={!!busy || !text.trim()}>{busy && busy === text.trim() ? "Thinking…" : "Ask"}</button>
+          </form>
+        </>
+      )}
+      {busy && <p className="small muted"><span className="spinner" />Your tutor is writing an answer…</p>}
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
+function ContinueButton({ url, sectionId, done, isLast, onDone }: { url: string; sectionId: string; done: boolean; isLast: boolean; onDone: (read: Record<string, string>) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (done) return null;
+  return (
+    <p style={{ marginBottom: 0, marginTop: 16 }}>
+      <button
+        className="btn btn-small"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError("");
+          try {
+            const r = await api<{ read: Record<string, string> }>(url, { action: "read", sectionId });
+            onDone(r.read);
+          } catch (e) {
+            setError((e as Error).message);
+            setBusy(false);
+          }
+        }}
+      >
+        {isLast ? "Finish reading" : "Next part →"}
+      </button>
+      {error && <span className="error"> {error}</span>}
+    </p>
+  );
+}
+
 function CheckCard(props: {
   url: string;
   sectionId: string;
-  check: PublicLesson["sections"][number]["check"];
+  check: NonNullable<Section["check"]>;
   answer: LessonProgress["checks"][string] | undefined;
   feedback: Feedback | undefined;
   isLast: boolean;
@@ -172,7 +338,7 @@ function CheckCard(props: {
   const next = isLast ? "Continue to the recap" : "Continue to the next part";
   return (
     <div className="check">
-      <p className="small check-label">✋ Quick check before you go on</p>
+      <p className="small check-label">✋ Quick check: try using what you just learned</p>
       <p><strong>{check.prompt}</strong></p>
       {check.kind === "choice" ? (
         <>
@@ -234,7 +400,7 @@ function Recall({ url, view, setView }: { url: string; view: LessonView; setView
   const [error, setError] = useState("");
   const done = view.progress.recall;
 
-  async function submit() {
+  async function submit(text: string) {
     setBusy(true);
     setError("");
     try {
@@ -248,20 +414,21 @@ function Recall({ url, view, setView }: { url: string; view: LessonView; setView
 
   return (
     <div className="card">
-      <h2 style={{ marginTop: 0 }}>Recap: in your own words</h2>
+      <h2 style={{ marginTop: 0 }}>Recap</h2>
       {!done ? (
         <>
-          <p className="muted small">Without scrolling up, write down everything you remember from this lesson: the ideas, the formula, the example. Pulling it out of memory is the single best way to keep it. Then compare with the key takeaways.</p>
-          <textarea rows={5} placeholder="Everything you remember…" value={text} onChange={(e) => setText(e.target.value)} />
+          <p className="muted small">Optional, but worth two minutes: without scrolling up, jot down what you remember (the big idea, the formula, the example). Pulling it out of memory is one of the best ways to keep it. Then compare with the key takeaways.</p>
+          <textarea rows={4} placeholder="What you remember…" value={text} onChange={(e) => setText(e.target.value)} />
           {error && <p className="error">{error}</p>}
-          <p style={{ marginBottom: 0 }}>
-            <button className="btn btn-small" disabled={busy || !text.trim()} onClick={submit}>{busy ? "Saving…" : "Show me the key takeaways"}</button>
+          <p style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 0 }}>
+            <button className="btn btn-small" disabled={busy || !text.trim()} onClick={() => submit(text)}>{busy ? "Saving…" : "Compare with the key takeaways"}</button>
+            <button className="btn btn-small btn-ghost" disabled={busy} onClick={() => submit("")}>Skip, just show the takeaways</button>
           </p>
         </>
       ) : (
         <>
-          <p className="small muted">You wrote: “{done.text}”</p>
-          <p style={{ marginBottom: 4 }}><strong>Key takeaways</strong>. Tick off what you got; anything you missed is worth a second look.</p>
+          {done.text && <p className="small muted">You wrote: “{done.text}”</p>}
+          <p style={{ marginBottom: 4 }}><strong>Key takeaways</strong>{done.text ? ". Tick off what you got; anything you missed is worth a second look." : ""}</p>
           <ul className="takeaways">{(view.takeaways ?? []).map((t, i) => <li key={i}>{t}</li>)}</ul>
         </>
       )}

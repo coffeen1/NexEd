@@ -120,7 +120,8 @@ export function ruleStrategy(s: StrategySignals): Strategy {
     entry: s.wheelSpinning.length ? "worked_example" : s.band === "novice" ? "worked_example" : s.band === "developing" ? "faded_example" : "attempt_first",
     hints: struggling ? "early" : "standard",
     challenge: struggling ? "consolidate" : fluent || s.lastAffect === "bored" ? "stretch" : "consolidate",
-    talk: s.band === "novice" && struggling ? "explain_then_check" : "socratic",
+    // New material is learned best from explanation first; learner-led explaining suits those who already have a footing.
+    talk: s.band === "proficient" && !struggling ? "socratic" : "explain_then_check",
   };
 }
 
@@ -268,7 +269,7 @@ const ENTRY_TEXT: Record<Strategy["entry"], string> = {
   worked_example: "Introduce each new idea with a fully worked example (every step and its reason), then a faded example, then a problem they solve alone.",
   faded_example: "Introduce each new idea with a partly worked example: show the first steps with reasons and have the learner finish it, then a problem they solve alone.",
   attempt_first:
-    "Open each new idea with a problem the learner tries before any explanation (productive struggle): let them attempt it, ask for another approach if stuck, then consolidate by contrasting their attempt with the canonical method. Fall back to a worked example if two attempts fail.",
+    "This learner already knows the basics: for an idea that extends what they know, you may open with a problem they try first (productive struggle), then consolidate by contrasting their attempt with the canonical method and explaining it fully. For a genuinely new idea, explain first. Fall back to a worked example if two attempts fail.",
 };
 const HINT_TEXT: Record<Strategy["hints"], string> = {
   early: "Offer the first, smallest hint after one failed attempt, and keep steps small.",
@@ -279,8 +280,8 @@ const CHALLENGE_TEXT: Record<Strategy["challenge"], string> = {
   stretch: "Pitch problems slightly beyond comfort (about 70% success): new contexts, combined ideas, edge cases.",
 };
 const TALK_TEXT: Record<Strategy["talk"], string> = {
-  socratic: "Let the learner do most of the explaining: ask them to explain steps and principles in their own words; keep your explanations short.",
-  explain_then_check: "Give a short, clear explanation of each step, then immediately check it with a question that makes them use it.",
+  socratic: "This learner already has a footing here: explain new ideas fully but briskly, then have them explain steps and principles in their own words.",
+  explain_then_check: "Explain each new idea fully and clearly (why it works, a worked example, how it connects), then check it with one question that makes them use it.",
 };
 
 /** The block the tutor reads. */
@@ -303,7 +304,7 @@ export function strategyBrief(choice: StrategyChoice, evidenceLines: string[] = 
     `- Explaining: ${TALK_TEXT[s.talk]}`,
     ...flags.map((f) => `- ${f}`),
     ...(evidenceLines.length ? ["What has worked for this learner (later unaided recall):", ...evidenceLines.map((l) => `  - ${l}`)] : []),
-    "These settings adjust the protocol; they never override it (no answers before attempts, unaided transfer checks).",
+    "These settings adjust the protocol; they never override it (explain new ideas before testing them, no answers to practice problems before an attempt, unaided transfer checks).",
   ].join("\n");
 }
 
