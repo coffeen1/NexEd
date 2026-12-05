@@ -128,7 +128,7 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
         </p>
       )}
       <p className="small muted">
-        This is the slow, careful part. NexEd researches the field, maps what depends on what, drafts your course, has an independent expert review tear it apart, then fixes what the review found. Each step thinks for a while, so expect several minutes in total. You can leave this page open and come back.
+        This is the slow, careful part. NexEd searches the web for real job postings, syllabi and exam outlines at your target level and checks every source, researches the field from that evidence, maps what depends on what, drafts your course, has an independent expert review tear it apart, then fixes what the review found. Each step thinks for a while, so expect several minutes in total. You can leave this page open and come back.
       </p>
       <ol className="pipeline">
         {pipeline.stages.map((s) => (
@@ -149,8 +149,10 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
           <p style={{ marginBottom: 4 }}>By the end you should be able to:</p>
           <ul>{pipeline.findings.targetPerformances.map((t) => <li key={t}>{t}</li>)}</ul>
           {pipeline.findings.standards.length > 0 && <p className="muted">Measured against: {pipeline.findings.standards.join("; ")}</p>}
+          {pipeline.findings.demand.length > 0 && <p className="muted">Most in demand: {pipeline.findings.demand.join("; ")}</p>}
         </details>
       )}
+      {pipeline.sources && <SourceList sources={pipeline.sources} />}
       {error && (
         <>
           <p className="error">{error}</p>
@@ -162,7 +164,28 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
   );
 }
 
-const STAGE_SHORT: Record<string, string> = { guide: "study guide", research: "research", map: "knowledge map", draft: "draft", critique: "expert review", refine: "refine" };
+function SourceList({ sources }: { sources: NonNullable<PublicPipeline["sources"]> }) {
+  return (
+    <details className="small">
+      <summary>
+        <strong>Sources</strong>{" "}
+        <span className="muted">
+          {sources.searched ? `${sources.total} checked on the live web` : `${sources.total} from the AI's own knowledge (no web search available, so unverified)`}
+        </span>
+      </summary>
+      <ul>
+        {sources.top.map((s) => (
+          <li key={s.url}>
+            <a href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a> <span className="muted">· {s.kind}{s.verified ? "" : " · not confirmed by search"}</span>
+          </li>
+        ))}
+      </ul>
+      {sources.total > sources.top.length && <p className="muted">The rest are listed with the full research in the memory folder.</p>}
+    </details>
+  );
+}
+
+const STAGE_SHORT: Record<string, string> = { evidence: "sources", guide: "study guide", research: "research", map: "knowledge map", draft: "draft", critique: "expert review", refine: "refine" };
 
 function Dashboard({ courseId, data }: { courseId: string; data: { course: Course; curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]>; profile: string; planning: PublicPipeline; studyGuide: ExamPrepData | null } }) {
   const router = useRouter();
@@ -455,6 +478,7 @@ function PlanBuilt({ planning, courseId }: { planning: PublicPipeline; courseId:
           <ul>{planning.findings.targetPerformances.map((t) => <li key={t}>{t}</li>)}</ul>
         </>
       )}
+      {planning.sources && <SourceList sources={planning.sources} />}
       <p className="muted">
         Review scores (of 5): coverage {r.scores.coverage}, sequencing {r.scores.sequencing}, efficiency {r.scores.efficiency}, rigour {r.scores.rigor}, real-world application {r.scores.application}.
       </p>

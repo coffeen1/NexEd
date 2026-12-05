@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { z } from "zod";
-import { AnthropicLLM, type ChatMessage, type Effort, type LLM, type UsageSink } from "../engine/llm";
+import { AnthropicLLM, type ChatMessage, type Effort, type LLM, type SearchResult, type UsageSink } from "../engine/llm";
 import type { SettingsStore } from "./settings";
 
 type Common = { effort?: Effort; onUsage?: UsageSink };
@@ -32,6 +32,9 @@ export class KeyedAnthropicLLM implements LLM {
   }
   async *stream(args: { system: string; messages: ChatMessage[] } & Common): AsyncIterable<string> {
     yield* (await this.llm()).stream(args);
+  }
+  async searchText(args: { system: string; user: string; maxSearches?: number } & Common): Promise<SearchResult> {
+    return (await this.llm()).searchText(args);
   }
 }
 

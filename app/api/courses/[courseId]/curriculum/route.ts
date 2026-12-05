@@ -1,6 +1,6 @@
 import { app, currentLearnerId, errorResponse } from "@/src/server";
 
-// Curriculum planning runs as a pipeline of deliberate stages (research, map,
+// Curriculum planning runs as a pipeline of deliberate stages (evidence, research, map,
 // draft, critique, refine). Each POST runs one stage, so each request stays
 // inside Vercel Hobby's 300 s limit and the page can show progress between them.
 export const maxDuration = 300;

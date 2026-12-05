@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { ChatMessage, Effort, LLM, UsageSink } from "../engine/llm";
+import { searchOrRecall, type ChatMessage, type Effort, type LLM, type SearchResult, type UsageSink } from "../engine/llm";
 import type { SettingsStore } from "./settings";
 
 type Common = { effort?: Effort; onUsage?: UsageSink };
@@ -32,5 +32,9 @@ export class ProviderRouter implements LLM {
 
   async *stream(args: { system: string; messages: ChatMessage[] } & Common): AsyncIterable<string> {
     yield* (await this.pick()).stream(args);
+  }
+
+  async searchText(args: { system: string; user: string; maxSearches?: number } & Common): Promise<SearchResult> {
+    return searchOrRecall(await this.pick(), args);
   }
 }

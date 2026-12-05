@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChatMessage, Effort, LLM, UsageSink } from "../engine/llm";
+import type { ChatMessage, Effort, LLM, SearchResult, UsageSink, WebSource } from "../engine/llm";
 import type { Usage } from "../engine/usage";
 import { ChatGPTAuthError, RESOURCE, refreshConnection } from "./chatgpt-auth";
 import type { ChatGPTConnection, SettingsStore } from "./settings";
@@ -65,7 +65,13 @@ export function toInput(system: string, messages: ChatMessage[]): InputItem[] {
   return [{ role: "user", content: preamble }, ...messages];
 }
 
-type SseEvent = { type: string; delta?: string; response?: { usage?: ResponsesUsage; error?: { code?: string; message?: string }; model?: string }; error?: { code?: string; message?: string }; code?: string; message?: string };
+type OutputItem = {
+  type?: string;
+  action?: { sources?: { url?: string; title?: string }[] };
+  content?: { type?: string; annotations?: { type?: string; url?: string; title?: string }[] }[];
+};
+type Annotation = { type?: string; url?: string; title?: string };
+type SseEvent = { type: string; delta?: string; item?: OutputItem; annotation?: Annotation; response?: { usage?: ResponsesUsage; error?: { code?: string; message?: string }; model?: string; output?: OutputItem[] }; error?: { code?: string; message?: string }; code?: string; message?: string };
 type ResponsesUsage = { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number } };
 
 /** Parse a server-sent event stream into JSON events. */
@@ -113,7 +119,10 @@ export class ChatGPTLLM implements LLM {
   /** Reasoning efforts the connected model rejected, so later calls skip straight to one it accepts. */
   private rejected = new Map<string, Set<string>>();
 
-  private async *run(input: InputItem[], onUsage?: UsageSink, effort?: Effort): AsyncGenerator<string> {
+  /** Whether this model accepted the hosted web_search tool; false once it refuses. */
+  private searchable = new Map<string, boolean>();
+
+  private async *run(input: InputItem[], onUsage?: UsageSink, effort?: Effort, search?: SearchCollector): AsyncGenerator<string> {
     const conn = await this.tokens.connection();
     if (!conn.model) throw new Error("Pick a ChatGPT model in Settings first.");
     const model = conn.model;
@@ -123,18 +132,37 @@ export class ChatGPTLLM implements LLM {
     // planning asks for the most). Not every model takes every level, or any
     // reasoning setting at all, so step down on a 400 that names it.
     const candidates = [...reasoningLadder(effort), null].filter((e) => e === null || !rejected.has(e));
+    // Live web search is the hosted `web_search` tool (as Codex uses it with a
+    // ChatGPT sign-in). If the model or plan refuses it, carry on without.
+    let withSearch = !!search && this.searchable.get(model) !== false;
     let res: Response | null = null;
-    for (const level of candidates) {
+    for (let i = 0; i < candidates.length; ) {
+      const level = candidates[i];
       res = await this.fetchImpl(`${RESOURCE}/responses`, {
         method: "POST",
         headers: { Authorization: `Bearer ${conn.accessToken}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify({ model, input, store: false, stream: true, ...(level ? { reasoning: { effort: level } } : {}) }),
+        body: JSON.stringify({
+          model,
+          input,
+          store: false,
+          stream: true,
+          ...(level ? { reasoning: { effort: level } } : {}),
+          ...(withSearch ? { tools: [{ type: "web_search" }], tool_choice: "auto", include: ["web_search_call.action.sources"] } : {}),
+        }),
       });
-      if (res.status !== 400 || !level) break;
+      if (res.status !== 400) break;
       const err = (await res.clone().json().catch(() => ({}))) as { error?: { message?: string; param?: string } };
-      if (!/reasoning/i.test(`${err.error?.param ?? ""} ${err.error?.message ?? ""}`)) break;
+      const why = `${err.error?.param ?? ""} ${err.error?.message ?? ""}`;
+      if (withSearch && /tool|web_search|include/i.test(why)) {
+        withSearch = false;
+        this.searchable.set(model, false);
+        continue;
+      }
+      if (!level || !/reasoning/i.test(why)) break;
       rejected.add(level);
+      i++;
     }
+    if (search) search.searched = withSearch;
     if (!res) throw new Error("ChatGPT request failed.");
     if (res.status === 401) throw new ChatGPTAuthError("Your ChatGPT connection expired. Reconnect it in Settings.");
     if (!res.ok || !res.body) {
@@ -144,8 +172,11 @@ export class ChatGPTLLM implements LLM {
     let completed = false;
     for await (const ev of parseSse(res.body)) {
       if (ev.type === "response.output_text.delta" && ev.delta) yield ev.delta;
+      else if (ev.type === "response.output_item.done" && ev.item) search?.item(ev.item);
+      else if (ev.type === "response.output_text.annotation.added" && ev.annotation) search?.annotation(ev.annotation);
       else if (ev.type === "response.completed") {
         completed = true;
+        for (const item of ev.response?.output ?? []) search?.item(item);
         const u = ev.response?.usage ?? {};
         const cached = u.input_tokens_details?.cached_tokens ?? 0;
         const usage: Usage = {
@@ -188,12 +219,40 @@ export class ChatGPTLLM implements LLM {
     throw new Error("ChatGPT returned output that did not match the expected format. Please try again.");
   }
 
+  async searchText({ system, user, onUsage, effort = "medium" }: { system: string; user: string; maxSearches?: number; onUsage?: UsageSink; effort?: Effort }): Promise<SearchResult> {
+    const search = new SearchCollector();
+    let text = "";
+    for await (const chunk of this.run(toInput(system, [{ role: "user", content: user }]), onUsage, effort, search)) text += chunk;
+    return { text, sources: search.list(), searched: search.searched };
+  }
+
   async text({ system, user, onUsage, effort }: { system: string; user: string; onUsage?: UsageSink; effort?: Effort }): Promise<string> {
     return this.collect(toInput(system, [{ role: "user", content: user }]), onUsage, effort);
   }
 
   async *stream({ system, messages, onUsage, effort }: { system: string; messages: ChatMessage[]; onUsage?: UsageSink; effort?: Effort }): AsyncIterable<string> {
     yield* this.run(toInput(system, messages), onUsage, effort);
+  }
+}
+
+/** Gathers the pages the web_search tool consulted or cited during one response. */
+export class SearchCollector {
+  searched = false;
+  private sources = new Map<string, WebSource>();
+  private add(url: string | undefined, title: string | undefined) {
+    if (!url || !/^https?:\/\//.test(url)) return;
+    const prev = this.sources.get(url);
+    if (!prev || (prev.title === url && title)) this.sources.set(url, { url, title: title || url });
+  }
+  annotation(a: Annotation) {
+    if (a.type === "url_citation") this.add(a.url, a.title);
+  }
+  item(item: OutputItem) {
+    if (item.type === "web_search_call") for (const s of item.action?.sources ?? []) this.add(s.url, s.title);
+    if (item.type === "message") for (const c of item.content ?? []) for (const a of c.annotations ?? []) this.annotation(a);
+  }
+  list(): WebSource[] {
+    return [...this.sources.values()];
   }
 }
 

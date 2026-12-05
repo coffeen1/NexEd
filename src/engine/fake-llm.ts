@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import type { ChatMessage, LLM, UsageSink } from "./llm";
+import type { ChatMessage, LLM, SearchResult, UsageSink } from "./llm";
+import { INVESTIGATOR_SYSTEM, type Lens } from "./field-research";
 import { CHECK_SYSTEM, CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM, REVISE_SYSTEM } from "./prompts";
 import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./types";
 import { ITEM_CHECK_SYSTEM, type ItemCheck } from "./quiz-quality";
@@ -48,8 +49,21 @@ export class FakeLLM implements LLM {
     return schema.parse(value) as z.infer<S>;
   }
 
-  async text({ system, onUsage }: { system: string; user: string; onUsage?: UsageSink }) {
+  /** Field research: canned findings for the demo, with "search tool" sources on reserved .example hosts. */
+  async searchText({ system, user, onUsage }: { system: string; user: string; onUsage?: UsageSink }): Promise<SearchResult> {
     await onUsage?.(FAKE_USAGE);
+    if (system !== INVESTIGATOR_SYSTEM) return { text: "ok", sources: [], searched: false };
+    if (this.opts.planningDelayMs) await new Promise((r) => setTimeout(r, this.opts.planningDelayMs));
+    const lens = (user.match(/<angle name="(\w+)">/)?.[1] ?? "practice") as Lens;
+    const reply = FAKE_EVIDENCE[lens];
+    const seen = reply.findings.flatMap((f) => f.sources).filter((s) => !s.url.includes("unseen"));
+    return { text: JSON.stringify(reply), sources: seen.map((s) => ({ url: s.url, title: s.title })), searched: true };
+  }
+
+  async text({ system, user, onUsage }: { system: string; user: string; onUsage?: UsageSink }) {
+    await onUsage?.(FAKE_USAGE);
+    // Providers without web search answer the investigators from memory.
+    if (system === INVESTIGATOR_SYSTEM) return JSON.stringify(FAKE_EVIDENCE[(user.match(/<angle name="(\w+)">/)?.[1] ?? "practice") as Lens]);
     if (system === PROFILE_SYSTEM) return "- Learns well from worked numeric examples.\n- Moves quickly through definitions.";
     return "ok";
   }
@@ -177,8 +191,17 @@ function fakeAnalysis(): DomainAnalysis {
       { performance: "Underwrite a small multifamily acquisition and recommend a bid", conditions: "Rent roll, T-12 and a spreadsheet", criteria: "NOI normalised, value within 5% of a pro's, key risk named" },
       { performance: "Size a senior loan and explain the lender's constraints", conditions: "Term sheet and NOI", criteria: "Binding constraint (DSCR or LTV) identified correctly" },
     ],
-    standards: ["CCIM CI 101 financial analysis", "Typical acquisitions analyst interview case"],
+    standards: [
+      { name: "CCIM CI 101 financial analysis (demo)", measures: "Cash-flow models, NOI, cap rates, DSCR", sources: ["S1"] },
+      { name: "Acquisitions analyst modelling test", measures: "Underwrite a deal from a rent roll and T-12 in 3 hours", sources: ["S2", "S3"] },
+    ],
     coreSkills: ["NOI", "Cap rates", "Debt sizing", "Equity waterfalls"],
+    demand: [
+      { skill: "Underwriting from a rent roll and T-12", signal: "every analyst posting in the sample", sources: ["S2", "S3"] },
+      { skill: "Debt sizing (DSCR, LTV, debt yield)", signal: "all three syllabi and the exam outline", sources: ["S1", "S4"] },
+    ],
+    disagreements: ["Syllabi teach Excel modelling from scratch; postings increasingly expect Argus too. Teach Excel first, mention Argus."],
+    confidence: "Demo evidence: grounded in sample postings and syllabi.",
     expertBlindSpots: ["Normalising a seller's T-12 (management fee, reserves)", "Checking rent roll against leases"],
     misconceptions: [{ belief: "Mortgage payments reduce NOI", why: "Confusing property and owner cash flows", fix: "Same building, two owners, same NOI" }],
     learnerStart: "Knows NOI basics; cap rate direction and waterfalls are new.",
@@ -205,8 +228,14 @@ function fakeClassAnalysis(): DomainAnalysis {
       { performance: "Choose between mutually exclusive projects with NPV and IRR on Midterm 2", conditions: "Formula sheet provided", criteria: "Correct NPVs, picks the highest NPV, explains why IRR misleads" },
       { performance: "Value a constant-growth stock with the dividend discount model", conditions: "Midterm 2 and final", criteria: "Uses Div1, checks rE > g" },
     ],
-    standards: ["FIN 3010 syllabus and Prof. Alvarez's conventions", "Quiz 4 and Midterm 2 announcements"],
+    standards: [
+      { name: "FIN 3010 syllabus and Prof. Alvarez's conventions", measures: "Semiannual bonds, timelines shown", sources: [] },
+      { name: "Quiz 4 and Midterm 2 announcements", measures: "Bond pricing, YTM, NPV vs IRR, DDM", sources: [] },
+    ],
     coreSkills: ["Bond pricing", "YTM", "NPV", "Dividend discount model"],
+    demand: [{ skill: "Bond pricing and YTM", signal: "Quiz 4 and Midterm 2", sources: [] }],
+    disagreements: [],
+    confidence: "Grounded in the class material.",
     expertBlindSpots: ["Always draw the timeline first: partial credit depends on it"],
     misconceptions: [{ belief: "Use annual periods for any bond", why: "Textbook examples are often annual", fix: "Class convention: semiannual unless told otherwise" }],
     learnerStart: "Has finished Quiz 3 on NPV; bonds are new.",
@@ -231,3 +260,33 @@ function fakeRefined(): Curriculum {
   c.modules[0].units[0].objectives[0].text = "Calculate NOI from a seller's T-12, normalising management fees and reserves";
   return c;
 }
+
+const src = (url: string, title: string, kind: string, published = "2026") => ({ url, title, kind, published });
+const FAKE_EVIDENCE: Record<Lens, { findings: { claim: string; detail: string; sources: ReturnType<typeof src>[] }[]; gaps: string[] }> = {
+  practice: {
+    findings: [
+      { claim: "Junior acquisitions analysts underwrite deals from a rent roll and T-12", detail: "Every sample posting lists it", sources: [src("https://jobs.example/acquisitions-analyst-1", "Acquisitions Analyst (demo posting)", "job_posting"), src("https://jobs.example/acquisitions-analyst-2", "Real Estate Analyst (demo posting)", "job_posting")] },
+      { claim: "Modelling tests are timed: build a pro forma in about three hours", detail: "Two postings describe the test", sources: [src("https://jobs.example/acquisitions-analyst-2", "Real Estate Analyst (demo posting)", "job_posting")] },
+    ],
+    gaps: [],
+  },
+  curricula: {
+    findings: [
+      { claim: "Real estate finance syllabi cover NOI, cap rates, DSCR and waterfalls in that order", detail: "Three demo syllabi agree", sources: [src("https://university.example/re-finance-syllabus", "Real Estate Finance syllabus (demo)", "syllabus")] },
+      { claim: "A recalled course outline the search never returned", detail: "Shows that unconfirmed pages are dropped", sources: [src("https://unseen.example/old-course", "Old course page", "course", "2012")] },
+    ],
+    gaps: ["No public syllabus covered Argus"],
+  },
+  standards: {
+    findings: [{ claim: "CCIM CI 101 covers cash-flow analysis, NOI and debt metrics", detail: "Course outline (demo)", sources: [src("https://standards.example/ci-101", "CI 101 outline (demo)", "exam_outline")] }],
+    gaps: [],
+  },
+  pitfalls: {
+    findings: [
+      { claim: "Beginners subtract mortgage payments from NOI", detail: "Most-cited mistake in practitioner write-ups", sources: [src("https://practitioners.example/noi-mistakes", "Common NOI mistakes (demo)", "practitioner")] },
+      { claim: "Seller T-12s often omit management fees and reserves", detail: "Practitioners normalise them first", sources: [src("https://practitioners.example/t12-normalising", "Normalising a T-12 (demo)", "practitioner")] },
+    ],
+    gaps: [],
+  },
+};
+
