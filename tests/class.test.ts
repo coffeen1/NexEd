@@ -259,7 +259,7 @@ test("ordinary courses get no class material in their prompts", async () => {
     const nexed = new NexEd(new FileStorage(dir), llm);
     const course = await nexed.createCourse("local", { topic: "Real estate finance", currentLevel: "beginner", targetLevel: "expert", hoursPerWeek: 5, goal: "", background: "" }, false);
     const r = await nexed.buildCurriculumStep("local", course.id);
-    assert.equal(r.pipeline.stages[0].stage, "research");
+    assert.equal(r.pipeline.stages[0].stage, "evidence");
     await nexed.buildCurriculum("local", course.id);
     await nexed.lesson("local", course.id, "m1u1");
     assert.ok(llm.users.every((u) => !u.user.includes("<class_material")));

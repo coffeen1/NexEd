@@ -84,10 +84,12 @@ import {
   refineUser,
   repairGraph,
   researchUser,
+  groundAnalysis,
   stageSummary,
   type PipelineState,
   type PublicPipeline,
 } from "./curriculum-pipeline";
+import { gatherEvidence } from "./field-research";
 
 import { StudyGuideSchema, type ClassAssessment, type ClassInfo, type ClassMaterial, type ClassMaterials, type SavedStudyGuide } from "../class/types";
 import { STUDY_GUIDE_SYSTEM, studyGuideUser } from "../class/prompts";
@@ -250,8 +252,8 @@ export class NexEd {
 
   /**
    * Run the next stage of the curriculum pipeline (curriculum-pipeline.ts):
-   * research → map → draft → critique → refine. Each stage is one deliberate,
-   * high-effort model call whose result is saved, so a failed or timed-out
+   * evidence → research → map → draft → critique → refine. Each stage is a
+   * deliberate, high-effort model call (evidence runs four searches at once) whose result is saved, so a failed or timed-out
    * stage is retried on its own. After the last stage the curriculum is saved
    * and the course becomes active.
    */
@@ -278,18 +280,21 @@ export class NexEd {
       try {
         if (stage === "guide") {
           state.guide = await this.writeStudyGuide(learnerId, courseId, course.class!, onUsage);
+        } else if (stage === "evidence") {
+          state.evidence = await gatherEvidence(this.llm, r, { onUsage });
         } else if (stage === "research") {
-          state.analysis = await this.llm.structured({ system: RESEARCH_SYSTEM, user: researchUser(r, placement) + cls, schema: DomainAnalysisSchema, effort: "max", onUsage });
+          const analysis = await this.llm.structured({ system: RESEARCH_SYSTEM, user: researchUser(r, placement, state.evidence) + cls, schema: DomainAnalysisSchema, effort: "max", onUsage });
+          state.analysis = groundAnalysis(analysis, state.evidence);
         } else if (stage === "map") {
           state.graph = repairGraph(await this.llm.structured({ system: MAP_SYSTEM, user: mapUser(r, placement, state.analysis!) + cls, schema: KnowledgeGraphSchema, effort: "xhigh", onUsage }));
         } else if (stage === "draft") {
-          const draft = await this.llm.structured({ system: CURRICULUM_SYSTEM, user: draftUser(r, placement, state.analysis!, state.graph!) + cls, schema: CurriculumSchema, effort: "high", onUsage });
+          const draft = await this.llm.structured({ system: CURRICULUM_SYSTEM, user: draftUser(r, placement, state.analysis!, state.graph!, state.evidence) + cls, schema: CurriculumSchema, effort: "high", onUsage });
           state.draft = repairCurriculum(draft).curriculum;
         } else if (stage === "critique") {
-          state.critique = await this.llm.structured({ system: CRITIQUE_SYSTEM, user: critiqueUser(r, state.analysis!, state.graph!, state.draft!) + cls, schema: CritiqueSchema, effort: "max", onUsage });
+          state.critique = await this.llm.structured({ system: CRITIQUE_SYSTEM, user: critiqueUser(r, state.analysis!, state.graph!, state.draft!, state.evidence) + cls, schema: CritiqueSchema, effort: "max", onUsage });
         } else {
           state.final = needsRefine(state.critique)
-            ? await this.llm.structured({ system: REFINE_SYSTEM, user: refineUser(r, placement, state.analysis!, state.graph!, state.draft!, state.critique!) + cls, schema: CurriculumSchema, effort: "high", onUsage })
+            ? await this.llm.structured({ system: REFINE_SYSTEM, user: refineUser(r, placement, state.analysis!, state.graph!, state.draft!, state.critique!, state.evidence) + cls, schema: CurriculumSchema, effort: "high", onUsage })
             : state.draft;
         }
       } catch (e) {

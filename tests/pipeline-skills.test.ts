@@ -12,7 +12,7 @@ import { MemoryStorage } from "../src/storage/memory-storage";
 const DAY = 86_400_000;
 const request = { topic: "Real estate", currentLevel: "beginner", targetLevel: "advanced", hoursPerWeek: 3, goal: "", background: "" } as const;
 
-test("curriculum planning runs research → map → draft → critique → refine, one stage per step, with progress", async () => {
+test("curriculum planning runs evidence → research → map → draft → critique → refine, one stage per step, with progress", async () => {
   const storage = new MemoryStorage();
   const app = new NexEd(storage, new FakeLLM());
   const course = await app.createCourse("l", request, false);
@@ -53,6 +53,7 @@ test("a failed stage is saved with its error and retried on its own; earlier sta
   }
   const app = new NexEd(storage, new Flaky());
   const course = await app.createCourse("l", request, false);
+  await app.buildCurriculumStep("l", course.id); // evidence
   await app.buildCurriculumStep("l", course.id); // research
   await assert.rejects(app.buildCurriculumStep("l", course.id), /model timeout/);
   const status = await app.planningStatus("l", course.id);
