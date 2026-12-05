@@ -5,6 +5,8 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Quiz } from "@/components/Quiz";
+import { ClassSetup } from "@/components/ClassMaterials";
+import { ExamPrep, type ExamPrepData } from "@/components/ExamPrep";
 import { api, minutesLabel } from "@/lib/api";
 import { levelShort } from "@/lib/levels";
 import type { UsageTotals } from "@/src/engine/usage";
@@ -31,6 +33,8 @@ type Overview = {
   } | null;
   profile: string;
   planning: PublicPipeline;
+  /** Class courses: upcoming quizzes and exams and the study guide. */
+  studyGuide: ExamPrepData | null;
 };
 
 export default function CoursePage() {
@@ -50,6 +54,7 @@ export default function CoursePage() {
       </>
     );
   if (!data) return <p className="muted"><span className="spinner" />Loading…</p>;
+  if (data.course.class && !data.course.class.ready && !data.curriculum) return <ClassSetup courseId={courseId} onReady={load} />;
   if (data.course.status === "placement" && data.placement) return <Placement courseId={courseId} questions={data.placement.questions} onDone={load} />;
   if (!data.curriculum || !data.progress || !data.plan) return <Planning courseId={courseId} course={data.course} initial={data.planning} onDone={load} />;
   return <Dashboard courseId={courseId} data={data as Required<Overview> & { curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]> }} />;
@@ -112,10 +117,15 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
   const elapsed = Math.max(0, Math.round((now - stageStart) / 1000));
   return (
     <div className="card">
-      <h1>Designing your curriculum</h1>
+      <h1>{course.class ? "Building your study plan" : "Designing your curriculum"}</h1>
       <p className="muted">
-        {course.request.topic}: {levelShort(course.request.currentLevel)} → {levelShort(course.request.targetLevel)}
+        {course.class ? course.class.name : <>{course.request.topic}: {levelShort(course.request.currentLevel)} → {levelShort(course.request.targetLevel)}</>}
       </p>
+      {course.class && (
+        <p className="small muted">
+          First NexEd reads all your class material and writes a study guide that matches each quiz and exam to what it covers. Then it plans units around those dates, soonest first, in your instructor&apos;s terms.
+        </p>
+      )}
       <p className="small muted">
         This is the slow, careful part. NexEd researches the field, maps what depends on what, drafts your course, has an independent expert review tear it apart, then fixes what the review found. Each step thinks for a while, so expect several minutes in total. You can leave this page open and come back.
       </p>
@@ -151,7 +161,9 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
   );
 }
 
-function Dashboard({ courseId, data }: { courseId: string; data: { course: Course; curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]>; profile: string; planning: PublicPipeline } }) {
+const STAGE_SHORT: Record<string, string> = { guide: "study guide", research: "research", map: "knowledge map", draft: "draft", critique: "expert review", refine: "refine" };
+
+function Dashboard({ courseId, data }: { courseId: string; data: { course: Course; curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]>; profile: string; planning: PublicPipeline; studyGuide: ExamPrepData | null } }) {
   const router = useRouter();
   const { curriculum, progress, plan } = data;
   const [busy, setBusy] = useState<string | null>(null);
@@ -159,10 +171,10 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
   const units = new Map(curriculum.modules.flatMap((m) => m.units).map((u) => [u.id, u]));
   const next = plan.next ? units.get(plan.next) : undefined;
 
-  async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice" | "project" | "drill") {
-    setBusy(unit.id + kind);
+  async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice" | "project" | "drill", assessmentId?: string) {
+    setBusy(unit.id + kind + (assessmentId ?? ""));
     try {
-      const { session } = await api<{ session: Session }>(`/api/courses/${courseId}/sessions`, { unitId: unit.id, kind });
+      const { session } = await api<{ session: Session }>(`/api/courses/${courseId}/sessions`, { unitId: unit.id, kind, ...(assessmentId ? { assessmentId } : {}) });
       router.push(`/courses/${courseId}/learn/${session.id}`);
     } catch (e) {
       setError((e as Error).message);
@@ -177,10 +189,15 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
       <h1>{curriculum.title}</h1>
       {data.course.demo && (
         <p className="notice">
-          Demo content: this sample course was made without an AI, so it isn&apos;t about “{data.course.request.topic}”. Connect an AI account and start a new course for a real one.
+          {data.course.class
+            ? "Demo content: a canned study plan for the sample class, made without an AI. Run NexEd on your computer with ChatGPT connected to study your own class."
+            : <>Demo content: this sample course was made without an AI, so it isn&apos;t about “{data.course.request.topic}”. Connect an AI account and start a new course for a real one.</>}
         </p>
       )}
       <p className="muted">{curriculum.summary}</p>
+      {data.studyGuide && (
+        <ExamPrep courseId={courseId} data={data.studyGuide} busy={busy} onPractice={(id) => start({ id: "practice" }, "practice", id)} />
+      )}
       <div className="card">
         <div className="bar"><div style={{ width: `${plan.stats.percent}%` }} /></div>
         <p className="small muted" style={{ marginBottom: 0 }}>
@@ -422,7 +439,7 @@ function PlanBuilt({ planning, courseId }: { planning: PublicPipeline; courseId:
   const r = planning.review!;
   return (
     <details className="card small">
-      <summary><strong>How this plan was built</strong> <span className="muted">research → knowledge map → draft → expert review → refine</span></summary>
+      <summary><strong>How this plan was built</strong> <span className="muted">{planning.stages.map((x) => STAGE_SHORT[x.stage] ?? x.stage).join(" → ")}</span></summary>
       <ul>
         {planning.stages.filter((s) => s.summary).map((s) => (
           <li key={s.stage}><strong>{s.title}:</strong> {s.summary}</li>

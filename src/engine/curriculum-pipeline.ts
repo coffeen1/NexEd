@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CURRICULUM_SYSTEM, curriculumUser, describeRequest } from "./prompts";
 import { CurriculumSchema, type Curriculum, type CourseRequest, type PlacementResult } from "./types";
+import type { StudyGuide } from "../class/types";
 
 /**
  * Curriculum design as a staged, deliberate pipeline instead of one call.
@@ -21,9 +22,15 @@ import { CurriculumSchema, type Curriculum, type CourseRequest, type PlacementRe
  */
 
 export const PIPELINE_STAGES = ["research", "map", "draft", "critique", "refine"] as const;
-export type PipelineStage = (typeof PIPELINE_STAGES)[number];
+/** Class courses first read the class material and write a study guide ("Study for my class" mode). */
+export type PipelineStage = (typeof PIPELINE_STAGES)[number] | "guide";
+
+export function stagesOf(state: Pick<PipelineState, "classMode">): readonly PipelineStage[] {
+  return state.classMode ? ["guide", ...PIPELINE_STAGES] : PIPELINE_STAGES;
+}
 
 export const STAGE_LABELS: Record<PipelineStage, { title: string; doing: string }> = {
+  guide: { title: "Read your class material", doing: "Reading the syllabus, slides, pages and assignments, matching each quiz and exam to what it covers, and writing your study guide." },
   research: { title: "Research the field", doing: "Working out what an expert at your target level actually does, the standards they're held to, and where learners usually go wrong." },
   map: { title: "Map the knowledge", doing: "Breaking the field into concepts, skills and judgement calls, and linking what has to come before what." },
   draft: { title: "Draft the course", doing: "Turning the map into modules, units and concrete objectives, cutting anything you already know or don't need." },
@@ -208,14 +215,17 @@ export type PipelineState = {
   draft?: Curriculum;
   critique?: Critique;
   final?: Curriculum;
+  /** Class courses: the planning runs against the class material. */
+  classMode?: boolean;
+  guide?: StudyGuide;
   /** Set when a stage failed; the next request retries that stage. */
   error?: string;
 };
 
-export const emptyPipeline = (): PipelineState => ({ done: [], log: [] });
+export const emptyPipeline = (classMode = false): PipelineState => ({ done: [], log: [], ...(classMode ? { classMode: true } : {}) });
 
 export function nextStage(state: PipelineState): PipelineStage | null {
-  return PIPELINE_STAGES.find((s) => !state.done.includes(s)) ?? null;
+  return stagesOf(state).find((s) => !state.done.includes(s)) ?? null;
 }
 
 /** Refining is skipped when the reviewer found nothing to fix. */
@@ -263,6 +273,11 @@ export function repairGraph(g: KnowledgeGraph): KnowledgeGraph {
 /** One-line findings for the progress view. */
 export function stageSummary(stage: PipelineStage, state: PipelineState): string {
   switch (stage) {
+    case "guide": {
+      const g = state.guide!;
+      const high = g.topics.filter((t) => t.importance === "high").length;
+      return `${g.topics.length} topics (${high} heavily tested), ${g.assessments.length} quiz${g.assessments.length === 1 ? "" : "zes"} and exams matched to what they cover.`;
+    }
     case "research": {
       const a = state.analysis!;
       return `${a.targetPerformances.length} target performance${a.targetPerformances.length === 1 ? "" : "s"}, ${a.standards.length} standard${a.standards.length === 1 ? "" : "s"} to measure against, ${a.misconceptions.length} common misconception${a.misconceptions.length === 1 ? "" : "s"} to watch for.`;
@@ -295,11 +310,11 @@ export function stageSummary(stage: PipelineStage, state: PipelineState): string
 }
 
 /** What the browser may see while planning (no full drafts). */
-export function publicPipeline(state: PipelineState | null) {
-  const s = state ?? emptyPipeline();
+export function publicPipeline(state: PipelineState | null, classMode = false) {
+  const s = state ?? emptyPipeline(classMode);
   const next = nextStage(s);
   return {
-    stages: PIPELINE_STAGES.map((stage) => ({
+    stages: stagesOf(s).map((stage) => ({
       stage,
       ...STAGE_LABELS[stage],
       status: s.done.includes(stage) ? ("done" as const) : stage === next ? (s.error ? ("failed" as const) : ("next" as const)) : ("waiting" as const),

@@ -25,10 +25,17 @@ export type ProviderName = "anthropic" | "chatgpt";
 /** A Claude API key pasted on the AI account page. A server ANTHROPIC_API_KEY takes priority. */
 export type AnthropicConnection = { apiKey: string; addedAt: string };
 
+/**
+ * A Canvas LMS personal access token for "study for my class" imports. Stays
+ * in this file on the learner's own machine and is only sent to baseUrl.
+ */
+export type CanvasConnection = { baseUrl: string; token: string; userName: string; addedAt: string };
+
 export type ProviderSettings = {
   provider: ProviderName;
   chatgpt: ChatGPTConnection | null;
   anthropic?: AnthropicConnection | null;
+  canvas?: CanvasConnection | null;
 };
 
 export const DEFAULT_SETTINGS: ProviderSettings = { provider: "anthropic", chatgpt: null, anthropic: null };

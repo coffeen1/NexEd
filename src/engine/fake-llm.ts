@@ -7,6 +7,9 @@ import { LESSON_SYSTEM } from "./lesson";
 import { fakeLesson } from "./fake-lesson";
 import { CRITIQUE_SYSTEM, MAP_SYSTEM, REFINE_SYSTEM, RESEARCH_SYSTEM, type Critique, type DomainAnalysis, type KnowledgeGraph } from "./curriculum-pipeline";
 import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
+import { STUDY_GUIDE_SYSTEM } from "../class/prompts";
+import { sampleClassCurriculum, sampleGuide } from "../class/sample";
+import { SAMPLE_BOND_LESSON } from "../class/sample-lesson";
 
 /**
  * Offline stand-in for the model. Used by tests and by `NEXED_FAKE_LLM=1` so
@@ -18,10 +21,17 @@ export class FakeLLM implements LLM {
 
   async structured<S extends z.ZodType>({ system, user, schema, onUsage }: { system: string; user: string; schema: S; onUsage?: UsageSink }) {
     await onUsage?.(FAKE_USAGE);
-    const planning = [RESEARCH_SYSTEM, MAP_SYSTEM, CURRICULUM_SYSTEM, CRITIQUE_SYSTEM, REFINE_SYSTEM].includes(system);
+    const planning = [STUDY_GUIDE_SYSTEM, RESEARCH_SYSTEM, MAP_SYSTEM, CURRICULUM_SYSTEM, CRITIQUE_SYSTEM, REFINE_SYSTEM].includes(system);
     if (planning && this.opts.planningDelayMs) await new Promise((r) => setTimeout(r, this.opts.planningDelayMs));
     let value: unknown;
-    if (system === PLACEMENT_SYSTEM) value = fakeQuiz();
+    // Class courses ("study for my class"): the sample finance class.
+    const forClass = user.includes("<class_material");
+    if (system === STUDY_GUIDE_SYSTEM) value = sampleGuide();
+    else if (forClass && system === RESEARCH_SYSTEM) value = fakeClassAnalysis();
+    else if (forClass && (system === CURRICULUM_SYSTEM || system === REFINE_SYSTEM || system === REVISE_SYSTEM)) value = sampleClassCurriculum();
+    else if (forClass && system === CRITIQUE_SYSTEM) value = { ...fakeCritique(), issues: [], missing: [], verdict: "ready" };
+    else if (forClass && system === LESSON_SYSTEM && /^Unit m1u1:/m.test(user)) value = structuredClone(SAMPLE_BOND_LESSON);
+    else if (system === PLACEMENT_SYSTEM) value = fakeQuiz();
     else if (system === RESEARCH_SYSTEM) value = fakeAnalysis();
     else if (system === MAP_SYSTEM) value = fakeGraph();
     else if (system === CRITIQUE_SYSTEM) value = fakeCritique();
@@ -47,8 +57,12 @@ export class FakeLLM implements LLM {
   async *stream({ messages, onUsage }: { system: string; messages: ChatMessage[]; onUsage?: UsageSink }) {
     const turn = messages.filter((m) => m.role === "assistant").length;
     const firstObjective = messages[0]?.content.match(/\[(m\d+u\d+o\d+)\]/)?.[1];
-    const reply =
-      turn === 0
+    const forClass = messages[0]?.content.includes("<class_material");
+    const reply = forClass
+      ? turn === 0
+        ? "Quiz 4 is coming up, so let's work it the way your class does: semiannual coupons. A 10-year bond has a 6% coupon, F = $1,000. **What are C and N?**"
+        : `Right: C = $30 and N = 20, exactly the setup in your bond pricing notes. Now, with a YTM of 8%, is this bond priced at a premium, a discount or par?${firstObjective ? `\n\n[[done:${firstObjective}]]` : ""}`
+      : turn === 0
         ? "Let's start. A property earns $120,000 a year in rent and costs $45,000 a year to operate. **What is its net operating income?**"
         : `Right: NOI is income minus operating expenses, so $75,000. Next, if similar properties sell at a 6% cap rate, what is this one worth?${firstObjective ? `\n\n[[done:${firstObjective}]]` : ""}`;
     for (const word of reply.split(/(?<= )/)) yield word;
@@ -181,6 +195,22 @@ function fakeGraph(): KnowledgeGraph {
       { from: "k2", to: "k3" },
       { from: "k3", to: "k4" },
     ],
+  };
+}
+
+function fakeClassAnalysis(): DomainAnalysis {
+  return {
+    targetPerformances: [
+      { performance: "Price a semiannual coupon bond and solve for its YTM on Quiz 4", conditions: "40 minutes, financial calculator, no formula sheet", criteria: "Correct C, N and y/2; timeline shown; YTM quoted as an APR" },
+      { performance: "Choose between mutually exclusive projects with NPV and IRR on Midterm 2", conditions: "Formula sheet provided", criteria: "Correct NPVs, picks the highest NPV, explains why IRR misleads" },
+      { performance: "Value a constant-growth stock with the dividend discount model", conditions: "Midterm 2 and final", criteria: "Uses Div1, checks rE > g" },
+    ],
+    standards: ["FIN 3010 syllabus and Prof. Alvarez's conventions", "Quiz 4 and Midterm 2 announcements"],
+    coreSkills: ["Bond pricing", "YTM", "NPV", "Dividend discount model"],
+    expertBlindSpots: ["Always draw the timeline first: partial credit depends on it"],
+    misconceptions: [{ belief: "Use annual periods for any bond", why: "Textbook examples are often annual", fix: "Class convention: semiannual unless told otherwise" }],
+    learnerStart: "Has finished Quiz 3 on NPV; bonds are new.",
+    traps: ["Studying clean vs dirty prices, which is not on Quiz 4"],
   };
 }
 
