@@ -50,9 +50,11 @@ npm run build
 
 Click **Study for a class** on the home page. NexEd pulls a course from Canvas (syllabus, modules, pages, slides and files read as text, assignment and quiz instructions with due dates, exam dates from the calendar, announcements), and you can add your own PDFs, PowerPoint or Word files, links and notes. It then writes a study guide that matches each quiz and exam to the topics it covers, plans units around those dates (soonest test first), and grounds every lesson, check and tutor session in the passages of your class material on that topic, in your instructor's notation. The dashboard shows what's coming up, how ready you are for each test, and a "Practice for the exam" button that drills only that test's material.
 
-To connect Canvas, use your school's Canvas address and a personal access token: in Canvas, **Account → Settings → Approved Integrations → + New Access Token**. The token is stored only in your data folder (`settings/provider.json`), sent only to your school's Canvas, and only used to read. No school admin approval is needed. Some schools turn student tokens off; then use **Start from your own files** instead. The hosted demo never accepts tokens and offers a sample finance class instead.
+To connect Canvas, paste the link to your class (copy it from your browser while you're on the class in Canvas) and click **Sign in with my school login**. NexEd opens a browser window (the Edge or Chrome already on your computer) on your school's own sign-in page. Sign in as usual, including Duo or any other second step. NexEd never sees or saves your password: once Canvas says you're in, it copies that Canvas session into memory, closes the window and reads the class as you. The session is forgotten when NexEd stops; **Sign out** also deletes the window's saved browser profile (`data/canvas-browser`). This only works in NexEd on your own computer.
 
-Code: `src/class/` (Canvas client, text extraction, retrieval and prompts), class routes under `app/api/classes`, `app/api/canvas` and `app/api/courses/[courseId]/class`.
+If your school lets students make one, a personal access token works too (**Account → Settings → Approved Integrations → + New Access Token**, under "Have a Canvas access token instead?"). It is stored only in your data folder (`settings/provider.json`) and sent only to your school's Canvas. The hosted demo never connects to Canvas and offers a sample finance class instead.
+
+Code: `src/class/` (Canvas client, `browser-login.ts` for the school sign-in window, text extraction, retrieval and prompts), class routes under `app/api/classes`, `app/api/canvas` and `app/api/courses/[courseId]/class`.
 
 ## The memory folder
 

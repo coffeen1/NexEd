@@ -1,13 +1,17 @@
 import { z } from "zod";
+import { browserLoginView } from "@/src/class/browser-login";
 import { CanvasClient } from "@/src/class/canvas";
 import { canvasBlockedReason, canvasErrorResponse } from "@/src/class/server";
 import { errorResponse, isDemoMode, providers } from "@/src/server";
 
-/** Is Canvas connected? Never returns the token. */
+/** Is Canvas connected (school sign-in first, then a saved token)? Never returns the token or session. */
 export async function GET() {
   try {
+    const school = browserLoginView();
+    if (school.status === "connected")
+      return Response.json({ connected: true, via: "school", baseUrl: school.baseUrl, userName: school.userName, courseId: school.courseId, blocked: canvasBlockedReason(), demo: isDemoMode() });
     const c = (await providers().settings.get()).canvas;
-    return Response.json({ connected: !!c, baseUrl: c?.baseUrl ?? null, userName: c?.userName ?? null, blocked: canvasBlockedReason(), demo: isDemoMode() });
+    return Response.json({ connected: !!c, via: c ? "token" : null, baseUrl: c?.baseUrl ?? null, userName: c?.userName ?? null, courseId: null, blocked: canvasBlockedReason(), demo: isDemoMode() });
   } catch (e) {
     return errorResponse(e);
   }
@@ -27,7 +31,7 @@ export async function POST(req: Request) {
     await providers().settings.update((s) => {
       s.canvas = { baseUrl: client.baseUrl, token: parsed.data.token.trim(), userName: me.name, addedAt: new Date().toISOString() };
     });
-    return Response.json({ connected: true, baseUrl: client.baseUrl, userName: me.name });
+    return Response.json({ connected: true, via: "token", baseUrl: client.baseUrl, userName: me.name, courseId: null });
   } catch (e) {
     return canvasErrorResponse(e) ?? errorResponse(e);
   }
