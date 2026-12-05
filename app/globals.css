@@ -222,3 +222,13 @@ details.card { overflow-x: auto; }
 .settings-chip.on { background: #6f88ff; border-color: #6f88ff; color: #fff; }
 @media (max-width: 560px) { .now-heading { display: none; } .player .ctl { min-width: 30px; padding: 0 5px; } }
 @media (prefers-reduced-motion: reduce) { .reveal, .scene, .orb, .word, .connector, .scene-heading::after { transition: none !important; animation: none !important; } }
+
+/* Curriculum planning pipeline */
+.pipeline { list-style: none; padding: 0; margin: 16px 0; }
+.pipeline-step { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.pipeline-step:last-child { border-bottom: none; }
+.pipeline-step.waiting { opacity: 0.55; }
+.pipeline-icon { width: 20px; flex: none; text-align: center; font-weight: 700; }
+.pipeline-step.done .pipeline-icon { color: var(--good); }
+.pipeline-step.failed .pipeline-icon { color: var(--warn); }
+.pipeline-step .spinner { margin-right: 0; }

@@ -1,3 +1,4 @@
+import { applySkillLoop } from "./skills";
 import type {
   Curriculum,
   ObjectiveProgress,
@@ -127,7 +128,8 @@ function applyAssessments(next: Progress, review: SessionReview, valid: Set<stri
     if (attempts === 0) continue; // the learner was only told: nothing was measured
     const mastery = calibrateMastery(o.mastery, evidence, prev.lastReviewed ? prev.mastery : null);
     const recall = recallGradeFrom(o.firstAttempt, evidence.incorrect > 0 || evidence.correctWithHelp > 0, evidence.transfer);
-    next.objectives[o.id] = recheckConfidentErrors(updateMemory(prev, mastery, now, evidence.transfer, recall), o.confidentErrors ?? 0, now);
+    const memory = recheckConfidentErrors(updateMemory(prev, mastery, now, evidence.transfer, recall), o.confidentErrors ?? 0, now);
+    next.objectives[o.id] = applySkillLoop(memory, { correctUnaided: evidence.correctUnaided, incorrect: evidence.incorrect, firstAttempt: o.firstAttempt }, now);
   }
 }
 

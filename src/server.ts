@@ -47,7 +47,7 @@ export function app(): NexEd {
   if (!g.__nexed) {
     const storage = new FolderStorage(docStore());
     const { settings, tokens } = providers();
-    const anthropic: LLM = isDemoMode() ? new FakeLLM() : new KeyedAnthropicLLM(settings);
+    const anthropic: LLM = isDemoMode() ? new FakeLLM({ planningDelayMs: 2500 }) : new KeyedAnthropicLLM(settings);
     // Hosted installs can't use plan sign-in without OpenAI's approval, so they stay on the API.
     const chatgpt: LLM = isChatGPTSignInAllowed() ? new ChatGPTLLM(tokens) : anthropic;
     g.__nexed = new NexEd(

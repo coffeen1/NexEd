@@ -6,7 +6,7 @@ import type { CourseRequest, Curriculum, Domain, PlacementResult, Progress, Proj
  * state goes in the user message.
  */
 
-function describeRequest(r: CourseRequest): string {
+export function describeRequest(r: CourseRequest): string {
   return [
     `Topic: ${r.topic}`,
     `Current level: ${r.currentLevel}`,
@@ -138,6 +138,8 @@ const MODE_TEXT = {
     "This is a SPACED REVIEW session. The learner has studied these objectives before and is due to retrieve them. Lead with retrieval questions, one at a time, no hints first; vary the cases so they can't pattern-match an old answer. Only re-teach what they get wrong, then re-test it with a fresh case. Keep it brisk: this should take minutes, not an hour.",
   practice:
     "This is a MIXED PRACTICE session drawing on several units the learner has already studied. Pose one realistic problem at a time without naming which objective or unit it tests, so the learner has to recognise what knowledge applies. Interleave objectives between problems instead of grouping them. Give the smallest useful hint before any answer, then a short debrief naming the principle. Vary the scenarios.",
+  drill:
+    "This is a WEAK-SPOT DRILL. The objectives in scope are ones this learner has got wrong or not yet shown reliably (see their mastery and the learner history). Tell them in one line which skills you'll drill and that you'll keep going until they get each one. For each objective: start with one fresh diagnostic problem, unaided. If they miss it, find the exact faulty step or belief (use the history and any misconceptions), fix it directly with a short explanation or worked example, then give a NEW problem of the same kind with different surface details and numbers (never repeat a problem they've already seen, here or in earlier sessions). Keep going, problem after problem, until they solve two in a row unaided, the second a transfer case that looks different. Then move to the next objective, and come back to earlier ones once with a quick mixed check before the end. After each solve, say plainly where they stand (\"one more clean solve on this one\"). If they miss the same objective three times in a row, step back to the prerequisite underneath it (warm-up objectives, if listed) before trying again. Never mark an objective done on help-assisted answers.",
   project:
     "This is an APPLIED PROJECT session. You are a demanding but supportive expert mentor. The learner builds the deliverable described below and you coach, you do not do it for them. Start by having them restate the goal and sketch an approach; challenge weak assumptions with questions; when they share work, critique it against the rubric like an expert reviewer (specific strengths, the most important problems first, and what a professional would do). Ask them to revise. Mark an objective done only when their own work applies it correctly.",
 } as const;

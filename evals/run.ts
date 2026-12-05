@@ -22,11 +22,11 @@ import type { z } from "zod";
 import { FakeLLM } from "../src/engine/fake-llm";
 import { AnthropicLLM, type ChatMessage, type Effort, type LLM, type UsageSink } from "../src/engine/llm";
 import { calibrateMastery } from "../src/engine/memory-model";
-import { CURRICULUM_SYSTEM, REVIEW_SYSTEM, curriculumUser, reviewUser } from "../src/engine/prompts";
+import { REVIEW_SYSTEM, reviewUser } from "../src/engine/prompts";
 import { initialProgress } from "../src/engine/scheduler";
 import { NexEd } from "../src/engine/service";
 import { costOf } from "../src/engine/usage";
-import { CurriculumSchema, SessionReviewSchema, type Session } from "../src/engine/types";
+import { SessionReviewSchema, type Session } from "../src/engine/types";
 import { repairCurriculum } from "../src/engine/validate";
 import { MemoryStorage } from "../src/storage/memory-storage";
 import { calibrationStats, curriculumChecks, tutorTurnChecks } from "./checks";
@@ -194,7 +194,10 @@ async function integritySuite() {
 async function curriculumSuite() {
   const results = [];
   for (const c of CURRICULUM_CASES) {
-    const curriculum = await tutorLLM.structured({ system: CURRICULUM_SYSTEM, user: curriculumUser(c.request, undefined), schema: CurriculumSchema, effort: "high" });
+    // The full planning pipeline (research → map → draft → critique → refine), as the app runs it.
+    const planner = new NexEd(new MemoryStorage(), tutorLLM);
+    const course = await planner.createCourse("eval", c.request, false);
+    const curriculum = structuredClone(await planner.buildCurriculum("eval", course.id));
     const { repairs } = repairCurriculum(curriculum);
     const checks = curriculumChecks(curriculum, c.request.hoursPerWeek);
     const judgement = judgeLLM

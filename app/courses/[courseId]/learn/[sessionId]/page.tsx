@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import { demonstratedObjectives, stripMarkers } from "@/src/engine/markers";
 import type { ChatTurn, Objective, Session, SessionReview } from "@/src/engine/types";
 
+type SkillResult = { id: string; text: string; state: "new" | "weak" | "confirming" | "solid"; status: string; nextCheck: string | null };
 type View = { session: Session; unit: { id: string; title: string; summary: string }; objectives: Objective[] };
 
 export default function LearnPage() {
@@ -21,6 +22,8 @@ export default function LearnPage() {
   const [streaming, setStreaming] = useState(false);
   const [ending, setEnding] = useState(false);
   const [review, setReview] = useState<SessionReview | null>(null);
+  const [skills, setSkills] = useState<SkillResult[]>([]);
+  const [drillAvailable, setDrillAvailable] = useState(false);
   const [error, setError] = useState("");
   const opened = useRef(false);
   const bottom = useRef<HTMLDivElement>(null);
@@ -87,9 +90,13 @@ export default function LearnPage() {
   async function end() {
     setEnding(true);
     try {
-      const r = await api<{ review: SessionReview | null }>(`${base}/end`, {});
+      const r = await api<{ review: SessionReview | null; skills?: SkillResult[]; drillAvailable?: boolean }>(`${base}/end`, {});
       if (!r.review) router.push(`/courses/${courseId}`);
-      else setReview(r.review);
+      else {
+        setReview(r.review);
+        setSkills(r.skills ?? []);
+        setDrillAvailable(!!r.drillAvailable);
+      }
     } catch (e) {
       setError((e as Error).message);
     }
@@ -119,7 +126,7 @@ export default function LearnPage() {
         )}
       </div>
       <h1 style={{ marginTop: 16 }}>{view?.unit.title ?? "Loading…"}</h1>
-      <p className="small muted">{session?.kind === "review" ? "Spaced review" : session?.kind === "practice" ? "Practice" : session?.kind === "project" ? "Project" : "Lesson"}{view ? ` · ${view.unit.summary}` : ""}</p>
+      <p className="small muted">{session?.kind === "review" ? "Spaced review" : session?.kind === "practice" ? "Practice" : session?.kind === "project" ? "Project" : session?.kind === "drill" ? "Weak-spot drill" : "Lesson"}{view ? ` · ${view.unit.summary}` : ""}</p>
       {objectives.length > 0 && (
         <details className="card checklist" open>
           <summary>
@@ -152,8 +159,38 @@ export default function LearnPage() {
               ))}
             </ul>
             {review.misconceptions.length > 0 && <p className="small"><strong>To fix next time:</strong> {review.misconceptions.join("; ")}</p>}
+            {skills.length > 0 && (
+              <>
+                <p className="small" style={{ marginBottom: 4 }}><strong>Where each skill stands now</strong></p>
+                <ul className="small">
+                  {skills.map((k) => (
+                    <li key={k.id}>
+                      <span className={`pill ${k.state === "weak" ? "warn" : k.state === "solid" ? "good" : ""}`}>{k.state === "confirming" ? "checking it stuck" : k.state}</span>
+                      {k.text} <span className="muted">· {k.status}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             <p className="small"><strong>Next:</strong> {review.nextFocus}</p>
-            <Link className="btn" href={`/courses/${courseId}`}>Back to course</Link>
+            <p style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              {drillAvailable && (
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    try {
+                      const { session: s } = await api<{ session: Session }>(`/api/courses/${courseId}/sessions`, { unitId: "drill", kind: "drill" });
+                      router.push(`/courses/${courseId}/learn/${s.id}`);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    }
+                  }}
+                >
+                  Drill my weak spots now
+                </button>
+              )}
+              <Link className={`btn${drillAvailable ? " btn-ghost" : ""}`} href={`/courses/${courseId}`}>Back to course</Link>
+            </p>
           </div>
         )}
         <div ref={bottom} />
