@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { strToU8, zipSync } from "fflate";
-import { CanvasClient, CanvasError, normalizeCanvasUrl } from "../src/class/canvas";
+import { CanvasClient, CanvasError, normalizeCanvasUrl, parseCanvasLink } from "../src/class/canvas";
 import { extractText, htmlToText } from "../src/class/extract";
 import { chunkMaterials, classDigest, mergedAssessments, retrieve, upcoming } from "../src/class/grounding";
 import { sampleAssessments, sampleGuide, sampleMaterials, SAMPLE_CLASS_NAME } from "../src/class/sample";
@@ -60,17 +60,20 @@ test("Canvas addresses are normalised and must be https", () => {
 
 const BASE = "https://canvas.test";
 const TOKEN = "secret-token-1234567890";
+const SESSION = "canvas_session=abc123; _csrf_token=xyz";
 
 /** A small fake Canvas: one course with a syllabus, a module, a page, a file on another host, assignments, a quiz, a calendar exam. */
-function fakeCanvas(opts: { hideFiles?: boolean } = {}) {
-  const calls: { url: string; auth: string | null }[] = [];
-  const json = (body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", ...headers } });
+function fakeCanvas(opts: { hideFiles?: boolean; session?: boolean } = {}) {
+  const calls: { url: string; auth: string | null; cookie: string | null }[] = [];
+  // Cookie-signed-in requests get Canvas's "while(1);" JSON guard.
+  const json = (body: unknown, headers: Record<string, string> = {}) => new Response(`${opts.session ? "while(1);" : ""}${JSON.stringify(body)}`, { status: 200, headers: { "content-type": "application/json", ...headers } });
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const auth = new Headers(init?.headers).get("authorization");
-    calls.push({ url, auth });
+    const cookie = new Headers(init?.headers).get("cookie");
+    calls.push({ url, auth, cookie });
     if (url.startsWith("https://files.example")) return new Response(Buffer.from(makePdf("Lecture slides on bond duration and convexity")), { status: 200 });
-    if (auth !== `Bearer ${TOKEN}`) return new Response("{}", { status: 401 });
+    if (opts.session ? cookie !== SESSION : auth !== `Bearer ${TOKEN}`) return opts.session ? new Response(null, { status: 302, headers: { location: `${BASE}/login` } }) : new Response("{}", { status: 401 });
     const u = new URL(url);
     const p = u.pathname.replace("/api/v1", "");
     if (p === "/users/self") return json({ name: "Luke Student", short_name: "Luke" });
@@ -119,6 +122,29 @@ test("Canvas: hidden parts become warnings; a bad token is a clear error without
   await assert.rejects(
     () => new CanvasClient(BASE, "wrong-token-000000", fetchImpl).whoAmI(),
     (e: Error) => e instanceof CanvasError && /didn't accept/.test(e.message) && !e.message.includes("wrong-token"),
+  );
+});
+
+test("Canvas class links give the school address and the course", () => {
+  assert.deepEqual(parseCanvasLink("https://uni.instructure.com/courses/4567/modules"), { baseUrl: "https://uni.instructure.com", courseId: 4567 });
+  assert.deepEqual(parseCanvasLink("canvas.uni.edu"), { baseUrl: "https://canvas.uni.edu", courseId: null });
+});
+
+test("Canvas with a school sign-in: imports through the session cookie, which never leaves the school's Canvas", async () => {
+  const { fetchImpl, calls } = fakeCanvas({ session: true });
+  const canvas = new CanvasClient(BASE, { kind: "session", cookie: SESSION }, fetchImpl);
+  assert.equal((await canvas.whoAmI()).name, "Luke");
+  assert.deepEqual((await canvas.listCourses()).map((c) => c.id), [11, 12]);
+  const imp = await canvas.importCourse(11);
+  assert.ok(imp.materials.some((m) => m.title === "Lecture 9.pdf"));
+  for (const c of calls) {
+    assert.equal(c.auth, null, "no token header in session mode");
+    assert.equal(c.cookie !== null, c.url.startsWith(BASE), c.url);
+  }
+  // Signed out: Canvas bounces to its login page; that reads as "sign in again", not a crash.
+  await assert.rejects(
+    () => new CanvasClient(BASE, { kind: "session", cookie: "canvas_session=old" }, fetchImpl).whoAmI(),
+    (e: Error) => e instanceof CanvasError && e.status === 401 && /sign-in has expired/.test(e.message) && !e.message.includes("old"),
   );
 });
 

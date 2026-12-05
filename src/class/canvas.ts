@@ -3,12 +3,18 @@ import { cap, extractText, htmlToText } from "./extract";
 import type { AssessmentKind, ClassAssessment, ClassMaterial, ClassMaterials } from "./types";
 
 /**
- * Read a student's own Canvas course through the Canvas REST API with a
- * personal access token (Account → Settings → New access token). Student
- * tokens see exactly what the student sees in the browser, need no school
- * admin approval, and are only ever sent to the school's own Canvas URL.
- * The token is never logged or put in an error message.
+ * Read a student's own Canvas course through the Canvas REST API, as the
+ * student. Two ways in:
+ * - a personal access token (Account → Settings → New access token), where the
+ *   school allows students to make one;
+ * - the student's own signed-in browser session (see browser-login.ts): they
+ *   sign in to their school in a real browser window, Duo and all, and NexEd
+ *   borrows that session's cookies. NexEd never sees the password.
+ * Either credential is only ever sent to the school's own Canvas URL, and is
+ * never logged or put in an error message.
  */
+
+export type CanvasAuth = { kind: "token"; token: string } | { kind: "session"; cookie: string; userAgent?: string };
 
 export class CanvasError extends Error {
   constructor(
@@ -36,6 +42,18 @@ export function normalizeCanvasUrl(input: string): string {
   return u.origin;
 }
 
+/** "https://canvas.school.edu/courses/123/modules" → { baseUrl, courseId: 123 }. courseId is null for a plain Canvas address. */
+export function parseCanvasLink(input: string): { baseUrl: string; courseId: number | null } {
+  const baseUrl = normalizeCanvasUrl(input);
+  const m = input.match(/\/courses\/(\d+)/);
+  return { baseUrl, courseId: m ? Number(m[1]) : null };
+}
+
+/** Canvas puts "while(1);" in front of JSON for cookie-signed-in requests. */
+export function parseCanvasJson(text: string): unknown {
+  return JSON.parse(text.replace(/^\s*while\(1\);/, ""));
+}
+
 export type CanvasCourse = { id: number; name: string; courseCode: string; term: string | null; endAt: string | null };
 
 type Json = Record<string, unknown>;
@@ -57,26 +75,49 @@ const mid = () => randomUUID().replace(/-/g, "").slice(0, 10);
 
 export class CanvasClient {
   readonly baseUrl: string;
+  private readonly auth: CanvasAuth;
   constructor(
     baseUrl: string,
-    private readonly token: string,
+    auth: string | CanvasAuth,
     private readonly fetchImpl: Fetch = fetch,
   ) {
     this.baseUrl = normalizeCanvasUrl(baseUrl);
-    if (!token.trim()) throw new CanvasError("Paste your Canvas access token.");
+    this.auth = typeof auth === "string" ? { kind: "token", token: auth } : auth;
+    if (this.auth.kind === "token" && !this.auth.token.trim()) throw new CanvasError("Paste your Canvas access token.");
+    if (this.auth.kind === "session" && !this.auth.cookie.trim()) throw new CanvasError("Sign in to Canvas first.");
+  }
+
+  get authKind(): CanvasAuth["kind"] {
+    return this.auth.kind;
+  }
+
+  private headers(): Record<string, string> {
+    const accept = "application/json+canvas-string-ids, application/json";
+    return this.auth.kind === "token"
+      ? { Authorization: `Bearer ${this.auth.token}`, Accept: accept }
+      : { Cookie: this.auth.cookie, Accept: accept, "X-Requested-With": "XMLHttpRequest", ...(this.auth.userAgent ? { "User-Agent": this.auth.userAgent } : {}) };
   }
 
   private async request(pathOrUrl: string): Promise<Response> {
     const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${this.baseUrl}/api/v1${pathOrUrl}`;
-    // Only ever send the token to this Canvas.
-    if (new URL(url).origin !== this.baseUrl) throw new CanvasError("Refusing to send your token to another site.");
+    // Only ever send the token or session to this Canvas.
+    if (new URL(url).origin !== this.baseUrl) throw new CanvasError("Refusing to send your Canvas sign-in to another site.");
     let res: Response;
     try {
-      res = await this.fetchImpl(url, { headers: { Authorization: `Bearer ${this.token}`, Accept: "application/json+canvas-string-ids, application/json" }, redirect: "manual" });
+      res = await this.fetchImpl(url, { headers: this.headers(), redirect: "manual" });
     } catch {
       throw new CanvasError(`Couldn't reach ${this.baseUrl}. Check the address and your internet connection.`, 502);
     }
-    if (res.status === 401) throw new CanvasError("Canvas didn't accept that token. Make a new one under Account → Settings → New access token, and paste it again.", 401);
+    if (res.status === 401)
+      throw new CanvasError(
+        this.auth.kind === "token"
+          ? "Canvas didn't accept that token. Make a new one under Account → Settings → New access token, and paste it again."
+          : "Your Canvas sign-in has expired. Sign in to Canvas again.",
+        401,
+      );
+    // A signed-out session gets bounced to the school's login page instead of a 401.
+    if (this.auth.kind === "session" && res.status >= 300 && res.status < 400 && isLoginRedirect(res.headers.get("location"), url))
+      throw new CanvasError("Your Canvas sign-in has expired. Sign in to Canvas again.", 401);
     return res;
   }
 
@@ -84,7 +125,7 @@ export class CanvasClient {
     const res = await this.request(path);
     if (res.status >= 300 && res.status < 400) throw new CanvasError("Canvas redirected the request. Use your school's Canvas address exactly as it appears in your browser.", 502);
     if (!res.ok) throw new CanvasError(`Canvas returned an error (${res.status}) for ${path.split("?")[0]}.`, res.status === 404 ? 404 : 502);
-    return (await res.json()) as T;
+    return parseCanvasJson(await res.text()) as T;
   }
 
   /** Follow Canvas's Link-header pagination. */
@@ -94,13 +135,13 @@ export class CanvasClient {
     while (next && out.length < limit) {
       const res = await this.request(next);
       if (!res.ok) throw new CanvasError(`Canvas returned an error (${res.status}) for ${path.split("?")[0]}.`, res.status === 404 ? 404 : res.status === 403 ? 403 : 502);
-      out.push(...((await res.json()) as T[]));
+      out.push(...(parseCanvasJson(await res.text()) as T[]));
       next = res.headers.get("link")?.match(/<([^>]+)>;\s*rel="next"/)?.[1] ?? null;
     }
     return out;
   }
 
-  /** Check the token and return who it belongs to. */
+  /** Check the sign-in and return who it belongs to. */
   async whoAmI(): Promise<{ name: string }> {
     const me = await this.json<{ name?: string; short_name?: string }>("/users/self");
     return { name: me.short_name || me.name || "Canvas user" };
@@ -239,7 +280,7 @@ export class CanvasClient {
     return { name, courseCode: String(course.course_code ?? ""), materials, assessments, warnings };
   }
 
-  /** File URLs redirect to storage on another host: follow it without the token. */
+  /** File URLs redirect to storage on another host: follow it without the token or cookies. */
   private async download(url: string): Promise<Uint8Array> {
     let res = await this.request(url);
     for (let hops = 0; res.status >= 300 && res.status < 400 && hops < 5; hops++) {
@@ -251,6 +292,12 @@ export class CanvasClient {
     if (!res.ok) throw new Error(`download failed (${res.status})`);
     return new Uint8Array(await res.arrayBuffer());
   }
+}
+
+function isLoginRedirect(location: string | null, from: string): boolean {
+  if (!location) return false;
+  const to = new URL(location, from);
+  return to.origin === new URL(from).origin && /^\/login\b/.test(to.pathname);
 }
 
 export function assessmentKind(title: string, isQuiz: boolean): AssessmentKind {

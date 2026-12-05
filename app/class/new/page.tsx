@@ -8,7 +8,8 @@ import { api } from "@/lib/api";
 import type { CanvasCourse } from "@/src/class/canvas";
 import type { Course } from "@/src/engine/types";
 
-type CanvasStatus = { connected: boolean; baseUrl: string | null; userName: string | null; blocked: string | null; demo: boolean };
+type CanvasStatus = { connected: boolean; via: "school" | "token" | null; baseUrl: string | null; userName: string | null; courseId: number | null; blocked: string | null; demo: boolean };
+type SchoolLogin = { status: "idle" | "waiting" | "connected" | "failed"; error?: string; blocked?: string | null };
 
 /** "Study for my class": import a Canvas course (or start from your own files) and get a study plan aimed at its quizzes and exams. */
 export default function NewClass() {
@@ -17,6 +18,8 @@ export default function NewClass() {
   const [canvas, setCanvas] = useState<CanvasStatus | null>(null);
   const [courses, setCourses] = useState<CanvasCourse[] | null>(null);
   const [form, setForm] = useState({ baseUrl: "", token: "" });
+  const [link, setLink] = useState("");
+  const [login, setLogin] = useState<SchoolLogin | null>(null);
   const [picked, setPicked] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [hours, setHours] = useState(5);
@@ -25,11 +28,48 @@ export default function NewClass() {
 
   useEffect(() => {
     api<CanvasStatus>("/api/canvas").then(setCanvas, (e) => setError(e.message));
+    // Pick up a sign-in window that is still open from before a reload.
+    api<SchoolLogin>("/api/canvas/browser").then((l) => l.status === "waiting" && setLogin(l), () => {});
   }, []);
   useEffect(() => {
     if (!canvas?.connected || canvas.blocked) return;
+    if (canvas.courseId) setPicked(canvas.courseId);
     api<{ courses: CanvasCourse[] }>("/api/canvas/courses").then((d) => setCourses(d.courses), (e) => setError(e.message));
   }, [canvas]);
+
+  // While the sign-in window is open, check every couple of seconds whether the student has finished.
+  useEffect(() => {
+    if (login?.status !== "waiting") return;
+    const t = setInterval(async () => {
+      try {
+        const now = await api<SchoolLogin>("/api/canvas/browser");
+        if (now.status === "waiting") return;
+        setLogin(now);
+        if (now.status === "connected") setCanvas(await api<CanvasStatus>("/api/canvas"));
+      } catch {
+        // Try again on the next tick.
+      }
+    }, 2000);
+    return () => clearInterval(t);
+  }, [login?.status]);
+
+  async function signIn(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setLogin({ status: "waiting" });
+    try {
+      setLogin(await api<SchoolLogin>("/api/canvas/browser", { link }));
+    } catch (err) {
+      setLogin({ status: "failed", error: (err as Error).message });
+    }
+  }
+
+  async function disconnect() {
+    await api(canvas?.via === "school" ? "/api/canvas/browser" : "/api/canvas", {}, "DELETE");
+    setCanvas(await api<CanvasStatus>("/api/canvas"));
+    setCourses(null);
+    setLogin(null);
+  }
 
   async function connect(e: React.FormEvent) {
     e.preventDefault();
@@ -37,6 +77,7 @@ export default function NewClass() {
     setError("");
     try {
       setCanvas({ ...(await api<CanvasStatus>("/api/canvas", form)), blocked: null, demo: !!canvas?.demo });
+      setPicked(null);
       setForm({ baseUrl: "", token: "" });
     } catch (err) {
       setError((err as Error).message);
@@ -92,41 +133,71 @@ export default function NewClass() {
           </>
         )}
         {canvas && !canvas.blocked && !canvas.connected && (
-          <form onSubmit={connect}>
-            <label htmlFor="url">Your school&apos;s Canvas address</label>
-            <input id="url" required placeholder="e.g. yourschool.instructure.com" value={form.baseUrl} onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))} />
-            <label htmlFor="token">Canvas access token</label>
-            <input id="token" required type="password" autoComplete="off" placeholder="Paste the token here" value={form.token} onChange={(e) => setForm((f) => ({ ...f, token: e.target.value }))} />
-            <details className="small" style={{ margin: "8px 0" }}>
-              <summary>How to get a token (1 minute)</summary>
-              <ol>
-                <li>Open Canvas in your browser and sign in.</li>
-                <li>Click <strong>Account</strong> (your picture, top left), then <strong>Settings</strong>.</li>
-                <li>Scroll to <strong>Approved Integrations</strong> and click <strong>+ New Access Token</strong>.</li>
-                <li>Purpose: “NexEd”. Set an expiry date, such as the end of the term. Click <strong>Generate Token</strong>.</li>
-                <li>Copy the token right away (Canvas shows it only once) and paste it above.</li>
-              </ol>
-              <p className="muted">The token can read what you can see in Canvas. NexEd stores it only on this computer, sends it only to your school&apos;s Canvas, and never changes anything there. Delete it in the same Canvas settings page any time. If your school has turned tokens off, start from your own files below instead.</p>
+          <>
+            {login?.status === "waiting" ? (
+              <div>
+                <p><span className="spinner" />A browser window has opened on your school&apos;s sign-in page. Sign in there as you normally do, including Duo or any code sent to your phone.</p>
+                <p className="small muted">This page carries on by itself once you&apos;re in, and NexEd closes that window for you. Can&apos;t see it? Check behind this window or in your taskbar.</p>
+                <button className="btn btn-ghost btn-small" onClick={async () => { await api("/api/canvas/browser", {}, "DELETE").catch(() => {}); setLogin(null); }}>Cancel</button>
+              </div>
+            ) : (
+              <form onSubmit={signIn}>
+                <label htmlFor="link">Link to your class in Canvas</label>
+                <input id="link" required placeholder="e.g. https://yourschool.instructure.com/courses/12345" value={link} onChange={(e) => setLink(e.target.value)} />
+                <p className="small muted" style={{ marginTop: 4 }}>Open the class in Canvas and copy the address from the top of your browser.</p>
+                <button className="btn btn-small" disabled={!!busy}>Sign in with my school login</button>
+                <p className="small muted">
+                  A browser window opens on your school&apos;s own sign-in page. Type your username and password there and approve Duo as usual. NexEd never sees or saves your
+                  password. It only borrows the signed-in Canvas session to read your class, never changes anything in Canvas, and forgets the session when NexEd is closed.
+                </p>
+                {login?.status === "failed" && <p className="error">{login.error}</p>}
+              </form>
+            )}
+            <details className="small" style={{ marginTop: 12 }}>
+              <summary>Have a Canvas access token instead?</summary>
+              <form onSubmit={connect}>
+                <label htmlFor="url">Your school&apos;s Canvas address</label>
+              <input id="url" required placeholder="e.g. yourschool.instructure.com" value={form.baseUrl} onChange={(e) => setForm((f) => ({ ...f, baseUrl: e.target.value }))} />
+              <label htmlFor="token">Canvas access token</label>
+              <input id="token" required type="password" autoComplete="off" placeholder="Paste the token here" value={form.token} onChange={(e) => setForm((f) => ({ ...f, token: e.target.value }))} />
+              <details className="small" style={{ margin: "8px 0" }}>
+                <summary>How to get a token</summary>
+                <ol>
+                  <li>Open Canvas in your browser and sign in.</li>
+                  <li>Click <strong>Account</strong> (your picture, top left), then <strong>Settings</strong>.</li>
+                  <li>Scroll to <strong>Approved Integrations</strong> and click <strong>+ New Access Token</strong>.</li>
+                  <li>Purpose: “NexEd”. Set an expiry date, such as the end of the term. Click <strong>Generate Token</strong>.</li>
+                  <li>Copy the token right away (Canvas shows it only once) and paste it above.</li>
+                </ol>
+                <p className="muted">The token can read what you can see in Canvas. NexEd stores it only on this computer, sends it only to your school&apos;s Canvas, and never changes anything there. Delete it in the same Canvas settings page any time. If your school has turned tokens off, use the school sign-in above.</p>
+              </details>
+              <button className="btn btn-small" disabled={!!busy}>{busy === "connect" ? "Checking the token…" : "Connect"}</button>
+            </form>
             </details>
-            <button className="btn btn-small" disabled={!!busy}>{busy === "connect" ? "Checking the token…" : "Connect"}</button>
-          </form>
+          </>
         )}
         {canvas?.connected && !canvas.blocked && (
           <>
             <p className="small">
-              Connected to {canvas.baseUrl} as {canvas.userName}.{" "}
-              <button className="linklike" onClick={async () => { await api("/api/canvas", {}, "DELETE"); setCanvas({ ...canvas, connected: false }); setCourses(null); }}>Disconnect</button>
+              Signed in to {canvas.baseUrl} as {canvas.userName}{canvas.via === "school" ? " with your school login" : ""}.{" "}
+              <button className="linklike" onClick={disconnect}>{canvas.via === "school" ? "Sign out" : "Disconnect"}</button>
             </p>
             <h3>2. Pick the class</h3>
             {!courses && <p className="muted small"><span className="spinner" />Loading your courses…</p>}
-            {courses?.length === 0 && <p className="muted small">No current courses found on this Canvas account.</p>}
+            {courses?.length === 0 && !canvas.courseId && <p className="muted small">No current courses found on this Canvas account.</p>}
+            {courses && canvas.courseId && !courses.some((c) => c.id === canvas.courseId) && (
+              <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400, margin: "6px 0" }}>
+                <input type="radio" name="course" style={{ width: "auto" }} checked={picked === canvas.courseId} onChange={() => setPicked(canvas.courseId)} />
+                <span>The class from your link <span className="muted small">(course {canvas.courseId})</span></span>
+              </label>
+            )}
             {courses?.map((c) => (
               <label key={c.id} style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400, margin: "6px 0" }}>
                 <input type="radio" name="course" style={{ width: "auto" }} checked={picked === c.id} onChange={() => setPicked(c.id)} />
                 <span>{c.name} <span className="muted small">{[c.courseCode !== c.name ? c.courseCode : null, c.term].filter(Boolean).join(" · ")}</span></span>
               </label>
             ))}
-            {courses && courses.length > 0 && (
+            {courses && (courses.length > 0 || !!canvas.courseId) && (
               <>
                 <label htmlFor="hrs">Hours per week you can study</label>
                 <input id="hrs" type="number" min={0.5} max={80} step={0.5} value={hours} onChange={(e) => setHours(Number(e.target.value))} style={{ maxWidth: 160 }} />
