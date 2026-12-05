@@ -7,12 +7,13 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "@/lib/api";
 
-type Memory = { topic: string; profile: string; journal: string; curriculum: string; teaching: string };
+type Memory = { topic: string; profile: string; journal: string; curriculum: string; teaching: string; planning: string };
 const TABS = [
   { key: "profile", label: "Profile", file: "profile.md", blurb: "How you learn, what you're strong at, and what still trips you up. The tutor reads this before every session." },
   { key: "journal", label: "Journal", file: "journal.md", blurb: "One entry per session, test-out and plan change: what happened, the evidence, and what's next." },
   { key: "teaching", label: "How you're taught", file: "strategy.json + events.json", blurb: "What NexEd has learned about which teaching strategies help you remember." },
   { key: "curriculum", label: "Curriculum", file: "curriculum.md", blurb: "Your full plan." },
+  { key: "planning", label: "How the plan was built", file: "plan-pipeline.json", blurb: "The research, knowledge map and expert review behind your curriculum." },
 ] as const;
 
 export default function MemoryPage() {

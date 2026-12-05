@@ -180,3 +180,28 @@ test("the router follows the saved provider on every call", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("asks for deep reasoning on high-effort calls and steps down when the model rejects a level", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-cg-"));
+  try {
+    const store = await connectedTokens(dir);
+    const { f, calls } = fakeFetch((_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.reasoning?.effort === "xhigh")
+        return new Response(JSON.stringify({ error: { message: "Unsupported value: 'xhigh' for reasoning.effort", param: "reasoning.effort" } }), { status: 400 });
+      return sse([{ type: "response.output_text.delta", delta: '{"a":1}' }, { type: "response.completed", response: { usage: {} } }]);
+    });
+    const llm = new ChatGPTLLM(new ChatGPTTokens(store, f), f);
+    const out = await llm.structured({ system: "s", user: "u", schema: z.object({ a: z.number() }), effort: "max" });
+    assert.deepEqual(out, { a: 1 });
+    assert.deepEqual(calls.map((c) => JSON.parse(String(c.init?.body)).reasoning?.effort), ["xhigh", "high"]);
+    // The rejected level is remembered for this model.
+    await llm.structured({ system: "s", user: "u", schema: z.object({ a: z.number() }), effort: "max" });
+    assert.equal(JSON.parse(String(calls[2].init?.body)).reasoning?.effort, "high");
+    // No effort: no reasoning setting at all.
+    await llm.text({ system: "s", user: "u" });
+    assert.equal(JSON.parse(String(calls[3].init?.body)).reasoning, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

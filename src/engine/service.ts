@@ -14,7 +14,6 @@ import {
   PROFILE_SYSTEM,
   REVIEW_SYSTEM,
   TUTOR_SYSTEM,
-  curriculumUser,
   placementUser,
   profileUser,
   reviewUser,
@@ -64,6 +63,34 @@ import {
   type SelfRating,
 } from "./lesson";
 import { repairCurriculum } from "./validate";
+import { pickDrill, skillReport, skillState, confirmationsOf, skillStatusLine } from "./skills";
+import {
+  CRITIQUE_SYSTEM,
+  CritiqueSchema,
+  DomainAnalysisSchema,
+  KnowledgeGraphSchema,
+  MAP_SYSTEM,
+  PIPELINE_STAGES,
+  REFINE_SYSTEM,
+  RESEARCH_SYSTEM,
+  critiqueUser,
+  draftUser,
+  emptyPipeline,
+  mapUser,
+  needsRefine,
+  nextStage,
+  pipelineMarkdown,
+  publicPipeline,
+  refineUser,
+  repairGraph,
+  researchUser,
+  stageSummary,
+  type PipelineState,
+  type PublicPipeline,
+} from "./curriculum-pipeline";
+
+/** Saved state of the curriculum pipeline, in the course's memory folder. */
+export const PIPELINE_DOC = "plan-pipeline";
 import {
   allUnits,
   applyImplicitCredit,
@@ -96,6 +123,7 @@ import {
   type Curriculum,
   type Unit,
   PRACTICE_UNIT_ID,
+  DRILL_UNIT_ID,
   type Course,
   type CourseRequest,
   type PlacementAnswer,
@@ -193,23 +221,76 @@ export class NexEd {
     return results;
   }
 
-  buildCurriculum(learnerId: string, courseId: string) {
-    return this.withLock(`${learnerId}/${courseId}`, () => this.buildCurriculumLocked(learnerId, courseId));
+  /**
+   * Build the whole curriculum in one go (all pipeline stages). The browser
+   * uses buildCurriculumStep instead, one stage per request, to show progress
+   * and stay inside serverless time limits.
+   */
+  async buildCurriculum(learnerId: string, courseId: string): Promise<Curriculum> {
+    for (let i = 0; i <= PIPELINE_STAGES.length; i++) {
+      const r = await this.buildCurriculumStep(learnerId, courseId);
+      if (r.curriculum) return r.curriculum;
+    }
+    throw new Error("Curriculum planning did not finish.");
   }
 
-  private async buildCurriculumLocked(learnerId: string, courseId: string) {
+  /** Where curriculum planning is up to, for the progress view. */
+  async planningStatus(learnerId: string, courseId: string) {
+    await this.mustCourse(learnerId, courseId);
+    return publicPipeline(await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC));
+  }
+
+  /**
+   * Run the next stage of the curriculum pipeline (curriculum-pipeline.ts):
+   * research → map → draft → critique → refine. Each stage is one deliberate,
+   * high-effort model call whose result is saved, so a failed or timed-out
+   * stage is retried on its own. After the last stage the curriculum is saved
+   * and the course becomes active.
+   */
+  buildCurriculumStep(learnerId: string, courseId: string) {
+    return this.withLock(`${learnerId}/${courseId}`, () => this.buildCurriculumStepLocked(learnerId, courseId));
+  }
+
+  private async buildCurriculumStepLocked(learnerId: string, courseId: string): Promise<{ pipeline: PublicPipeline; curriculum: Curriculum | null }> {
     const course = await this.mustCourse(learnerId, courseId);
     // Idempotent: a double click or retry after success returns the existing plan.
     const existing = await this.storage.getCurriculum(learnerId, courseId);
-    if (existing && course.status !== "planning" && course.status !== "placement") return existing;
-    const placement = await this.storage.getPlacement(learnerId, courseId);
-    const curriculum = await this.llm.structured({
-      system: CURRICULUM_SYSTEM,
-      user: curriculumUser(course.request, placement?.results),
-      schema: CurriculumSchema,
-      effort: "high",
-      onUsage: await this.meter(learnerId, courseId, "curriculum"),
-    });
+    const saved = await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC);
+    if (existing && course.status !== "planning" && course.status !== "placement") return { pipeline: publicPipeline(saved), curriculum: existing };
+    const placement = (await this.storage.getPlacement(learnerId, courseId))?.results;
+    const state: PipelineState = saved ?? emptyPipeline();
+    const stage = nextStage(state);
+    if (stage) {
+      const startedAt = new Date().toISOString();
+      const r = course.request;
+      const onUsage = await this.meter(learnerId, courseId, "curriculum");
+      try {
+        if (stage === "research") {
+          state.analysis = await this.llm.structured({ system: RESEARCH_SYSTEM, user: researchUser(r, placement), schema: DomainAnalysisSchema, effort: "max", onUsage });
+        } else if (stage === "map") {
+          state.graph = repairGraph(await this.llm.structured({ system: MAP_SYSTEM, user: mapUser(r, placement, state.analysis!), schema: KnowledgeGraphSchema, effort: "xhigh", onUsage }));
+        } else if (stage === "draft") {
+          const draft = await this.llm.structured({ system: CURRICULUM_SYSTEM, user: draftUser(r, placement, state.analysis!, state.graph!), schema: CurriculumSchema, effort: "high", onUsage });
+          state.draft = repairCurriculum(draft).curriculum;
+        } else if (stage === "critique") {
+          state.critique = await this.llm.structured({ system: CRITIQUE_SYSTEM, user: critiqueUser(r, state.analysis!, state.graph!, state.draft!), schema: CritiqueSchema, effort: "max", onUsage });
+        } else {
+          state.final = needsRefine(state.critique)
+            ? await this.llm.structured({ system: REFINE_SYSTEM, user: refineUser(r, placement, state.analysis!, state.graph!, state.draft!, state.critique!), schema: CurriculumSchema, effort: "high", onUsage })
+            : state.draft;
+        }
+      } catch (e) {
+        state.error = e instanceof Error ? e.message : String(e);
+        await this.storage.saveDoc(learnerId, courseId, PIPELINE_DOC, state);
+        throw e;
+      }
+      delete state.error;
+      state.done.push(stage);
+      state.log.push({ stage, startedAt, finishedAt: new Date().toISOString(), summary: stageSummary(stage, state) });
+      await this.storage.saveDoc(learnerId, courseId, PIPELINE_DOC, state);
+      if (nextStage(state)) return { pipeline: publicPipeline(state), curriculum: null };
+    }
+    const curriculum = state.final ?? state.draft!;
     const { repairs } = repairCurriculum(curriculum);
     if (repairs.length) console.warn(`[nexed] repaired curriculum for ${courseId}:`, repairs);
     await this.storage.saveCurriculum(learnerId, courseId, curriculum);
@@ -220,7 +301,7 @@ export class NexEd {
       `# Learner profile\n\n- Goal: ${course.request.goal || "not stated"}\n- Self-reported start: ${course.request.currentLevel}; target: ${course.request.targetLevel}\n`,
     );
     await this.storage.saveCourse({ ...course, status: "active", updatedAt: new Date().toISOString() });
-    return curriculum;
+    return { pipeline: publicPipeline(state), curriculum };
   }
 
   async listCourses(learnerId: string) {
@@ -262,20 +343,25 @@ export class NexEd {
             stats: courseStats(curriculum, progress),
             usage: (await this.storage.getDoc<UsageLedger>(learnerId, courseId, "usage")) ?? emptyLedger(),
             learning: learningStats(curriculum, progress, await this.storage.listSessions(learnerId, courseId), course.request.hoursPerWeek),
+            skills: skillReport(curriculum, progress, (await this.storage.getDoc<EventLog>(learnerId, courseId, "events")) ?? []),
+            drillAvailable: pickDrill(curriculum, progress).length > 0,
           }
         : null;
     const profile = curriculum ? await this.storage.getProfile(learnerId, courseId) : "";
-    return { course, curriculum, progress, placement: safePlacement, plan, profile };
+    const planning = publicPipeline(await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC));
+    return { course, curriculum, progress, placement: safePlacement, plan, profile, planning };
   }
 
   async startSession(learnerId: string, courseId: string, unitId: string, kind: SessionKind): Promise<Session> {
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = await this.storage.getProgress(learnerId, courseId);
     if (kind === "practice") unitId = PRACTICE_UNIT_ID;
+    if (kind === "drill") unitId = DRILL_UNIT_ID;
+    const mixed = kind === "practice" || kind === "drill";
     const module = kind === "project" ? curriculum.modules.find((m) => m.id === unitId) : undefined;
     if (kind === "project" && !module?.project) throw new NotFoundError("This module has no project");
-    const unit = kind === "practice" || kind === "project" ? null : findUnit(curriculum, unitId);
-    if ((kind !== "practice" && kind !== "project" && !unit) || !progress) throw new NotFoundError("Unit not found");
+    const unit = mixed || kind === "project" ? null : findUnit(curriculum, unitId);
+    if ((!mixed && kind !== "project" && !unit) || !progress) throw new NotFoundError("Unit not found");
     // Resume an unfinished session on the same unit instead of starting over.
     const open = (await this.storage.listSessions(learnerId, courseId)).filter((s) => !s.endedAt && s.unitId === unitId && s.kind === kind).pop();
     if (open && Date.now() - lastActivity(open) < STALE_MS) return publicSession(open);
@@ -283,8 +369,11 @@ export class NexEd {
       ? unit.objectives.map((o) => o.id)
       : module
         ? module.units.flatMap((u) => u.objectives.map((o) => o.id))
-        : pickPractice(curriculum, progress);
+        : kind === "drill"
+          ? pickDrill(curriculum, progress)
+          : pickPractice(curriculum, progress);
     if (kind === "practice" && objectiveIds.length === 0) throw new NotFoundError("Finish at least one unit before practising.");
+    if (kind === "drill" && objectiveIds.length === 0) throw new NotFoundError("No weak spots right now. Nice work.");
     if (kind === "review") {
       const due = dueReviews(curriculum, progress).find((d) => d.unit.id === unitId);
       if (due) objectiveIds = due.objectiveIds;
@@ -293,7 +382,14 @@ export class NexEd {
     const log = (await this.storage.getDoc<EventLog>(learnerId, courseId, "events")) ?? [];
     const spinning = wheelSpinning(log, objectiveIds);
     // Wheel-spinning on this unit: retrieve more of the foundations underneath it.
-    const warmupObjectiveIds = kind === "learn" && unit ? pickWarmup(curriculum, progress, unit, new Date(), spinning.length ? 3 : 2) : [];
+    // In a drill, an objective that keeps failing often rests on a shaky prerequisite: retrieve those first.
+    const spinUnit = kind === "drill" && spinning.length ? allUnits(curriculum).find((u) => u.objectives.some((o) => o.id === spinning[0])) : undefined;
+    const warmupObjectiveIds =
+      kind === "learn" && unit
+        ? pickWarmup(curriculum, progress, unit, new Date(), spinning.length ? 3 : 2)
+        : spinUnit
+          ? pickWarmup(curriculum, progress, spinUnit, new Date(), 2).filter((id) => !objectiveIds.includes(id))
+          : [];
     const strategyState = (await this.storage.getDoc<StrategyState>(learnerId, courseId, "strategy")) ?? emptyStrategyState();
     const masteries = objectiveIds.map((id) => progress.objectives[id]?.mastery ?? 0).filter((m) => m > 0);
     const strategy =
@@ -568,6 +664,7 @@ export class NexEd {
       profile: await this.storage.getProfile(learnerId, courseId),
       journal: await this.storage.getJournal(learnerId, courseId),
       curriculum: curriculumToMarkdown(curriculum),
+      planning: await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC).then((p) => (p ? pipelineMarkdown(p) : "")),
       teaching: teachingMarkdown(await this.learnerModel(learnerId, courseId)),
     };
   }
@@ -813,8 +910,8 @@ ${revised.strategy}`);
     const now = new Date();
     const assessedIds = review.objectives.filter((o) => attemptsOf(o) > 0).map((o) => o.id);
     let updated =
-      session.kind === "practice" || session.kind === "project"
-        ? applyPractice(progress, session.objectiveIds, review, sessionMinutes(session), now)
+      session.kind === "practice" || session.kind === "project" || session.kind === "drill"
+        ? applyPractice(progress, [...session.objectiveIds, ...warmup.map((w) => w.id)], review, sessionMinutes(session), now)
         : applyReview(progress, curriculum, unit.id, review, sessionMinutes(session), now, warmup.map((w) => w.id));
     if (session.kind === "learn" || session.kind === "review") updated = applyImplicitCredit(updated, curriculum, unit.id, review, assessedIds, now);
     await this.storage.saveProgress(learnerId, courseId, updated);
@@ -828,7 +925,7 @@ ${revised.strategy}`);
       learnerId,
       courseId,
       [
-        `## ${session.endedAt.slice(0, 10)} · ${{ review: "Review", practice: "Practice", learn: "Lesson", project: "Project" }[session.kind]}: ${unit.title}`,
+        `## ${session.endedAt.slice(0, 10)} · ${{ review: "Review", practice: "Practice", learn: "Lesson", project: "Project", drill: "Weak-spot drill" }[session.kind]}: ${unit.title}`,
         "",
         review.summary,
         "",
@@ -848,7 +945,15 @@ ${revised.strategy}`);
     const course = await this.mustCourse(learnerId, courseId);
     const allDone = Object.values(updated.units).every((u) => u.status === "completed" || u.status === "skipped");
     await this.storage.saveCourse({ ...course, status: allDone ? "completed" : "active", updatedAt: new Date().toISOString() });
-    return { session, review };
+    // Where each assessed skill now stands in the weak-spot loop, for the learner.
+    const skills = assessedIds
+      .filter((id) => updated.objectives[id])
+      .map((id) => {
+        const p = updated.objectives[id];
+        const state = skillState(p);
+        return { id, text: objectiveTexts(curriculum, [id])[0]?.text ?? id, state, status: skillStatusLine(state, confirmationsOf(p)), nextCheck: p.nextReview };
+      });
+    return { session, review, skills, drillAvailable: pickDrill(curriculum, updated).length > 0 };
   }
 
   /**
@@ -948,12 +1053,13 @@ function sessionUnit(curriculum: Curriculum, session: Session): Unit | undefined
       alreadyKnown: false,
     };
   }
-  if (session.kind !== "practice") return findUnit(curriculum, session.unitId);
+  if (session.kind !== "practice" && session.kind !== "drill") return findUnit(curriculum, session.unitId);
   const byId = new Map(allUnits(curriculum).flatMap((u) => u.objectives.map((o) => [o.id, { ...o, text: `${o.text} (from: ${u.title})` }] as const)));
+  const drill = session.kind === "drill";
   return {
-    id: PRACTICE_UNIT_ID,
-    title: "Mixed practice",
-    summary: "Varied problems across units you have studied",
+    id: drill ? DRILL_UNIT_ID : PRACTICE_UNIT_ID,
+    title: drill ? "Weak-spot drill" : "Mixed practice",
+    summary: drill ? "Fresh problems on what you haven't nailed yet, until you get them" : "Varied problems across units you have studied",
     objectives: session.objectiveIds.map((id) => byId.get(id)).filter((o): o is NonNullable<typeof o> => !!o),
     prerequisites: [],
     estimatedMinutes: 30,

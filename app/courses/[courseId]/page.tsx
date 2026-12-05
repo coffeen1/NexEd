@@ -8,6 +8,8 @@ import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
 import { levelShort } from "@/lib/levels";
 import type { UsageTotals } from "@/src/engine/usage";
+import type { PublicPipeline } from "@/src/engine/curriculum-pipeline";
+import type { SkillReport, SkillRow } from "@/src/engine/skills";
 import type { Course, Curriculum, PlacementResult, Progress, Session, Unit } from "@/src/engine/types";
 
 type Question = { id: string; concept: string; level: string; prompt: string; options: string[] };
@@ -23,9 +25,12 @@ type Overview = {
     reviews: { unitId: string; objectiveIds: string[] }[];
     stats: { unitsDone: number; unitsTotal: number; objectivesHeld: number; objectivesTotal: number; remainingMinutes: number; percent: number };
     usage: { totals: UsageTotals; byPurpose: Record<string, UsageTotals> };
+    skills: SkillReport;
+    drillAvailable: boolean;
     learning: { streak: number; weeksActive: number; sessionsThisWeek: number; weeklySessionGoal: number; minutesThisWeek: number; weeklyGoalMinutes: number; sessionsCompleted: number; modules: { id: string; title: string; mastery: number; retention: number }[] };
   } | null;
   profile: string;
+  planning: PublicPipeline;
 };
 
 export default function CoursePage() {
@@ -46,7 +51,7 @@ export default function CoursePage() {
     );
   if (!data) return <p className="muted"><span className="spinner" />Loading…</p>;
   if (data.course.status === "placement" && data.placement) return <Placement courseId={courseId} questions={data.placement.questions} onDone={load} />;
-  if (!data.curriculum || !data.progress || !data.plan) return <Planning courseId={courseId} course={data.course} onDone={load} />;
+  if (!data.curriculum || !data.progress || !data.plan) return <Planning courseId={courseId} course={data.course} initial={data.planning} onDone={load} />;
   return <Dashboard courseId={courseId} data={data as Required<Overview> & { curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]> }} />;
 }
 
@@ -67,38 +72,86 @@ function Placement({ courseId, questions, onDone }: { courseId: string; question
   );
 }
 
-function Planning({ courseId, course, onDone }: { courseId: string; course: Course; onDone: () => void }) {
+function Planning({ courseId, course, initial, onDone }: { courseId: string; course: Course; initial: PublicPipeline; onDone: () => void }) {
+  const [pipeline, setPipeline] = useState<PublicPipeline>(initial);
   const [error, setError] = useState("");
-  const started = useRef(false);
-  const build = useCallback(() => {
+  const [stageStart, setStageStart] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  const running = useRef(false);
+
+  const run = useCallback(async () => {
+    if (running.current) return;
+    running.current = true;
     setError("");
-    api(`/api/courses/${courseId}/curriculum`, {}).then(onDone, (e) => setError(e.message));
-  }, [courseId, onDone]);
-  useEffect(() => {
-    if (!started.current) {
-      started.current = true;
-      build();
+    try {
+      // One stage per request: each is a long, deliberate model call.
+      for (;;) {
+        setStageStart(Date.now());
+        const r = await api<{ pipeline: PublicPipeline; curriculum: Curriculum | null }>(`/api/courses/${courseId}/curriculum`, {});
+        setPipeline(r.pipeline);
+        if (r.curriculum) {
+          onDone();
+          return;
+        }
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      running.current = false;
     }
-  }, [build]);
+  }, [courseId, onDone]);
+
+  useEffect(() => {
+    run();
+  }, [run]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const elapsed = Math.max(0, Math.round((now - stageStart) / 1000));
   return (
     <div className="card">
       <h1>Designing your curriculum</h1>
       <p className="muted">
         {course.request.topic}: {levelShort(course.request.currentLevel)} → {levelShort(course.request.targetLevel)}
       </p>
-      {error ? (
+      <p className="small muted">
+        This is the slow, careful part. NexEd researches the field, maps what depends on what, drafts your course, has an independent expert review tear it apart, then fixes what the review found. Each step thinks for a while, so expect several minutes in total. You can leave this page open and come back.
+      </p>
+      <ol className="pipeline">
+        {pipeline.stages.map((s) => (
+          <li key={s.stage} className={`pipeline-step ${s.status}`}>
+            <span className="pipeline-icon">{s.status === "done" ? "✓" : s.status === "next" && !error ? <span className="spinner" /> : s.status === "failed" || (s.status === "next" && error) ? "!" : "○"}</span>
+            <div>
+              <strong>{s.title}</strong>
+              {s.status === "done" && s.seconds != null && <span className="small muted"> · {s.seconds} s</span>}
+              {s.status === "next" && !error && <span className="small muted"> · thinking… {elapsed} s</span>}
+              <div className="small muted">{s.status === "done" ? s.summary : s.doing}</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {pipeline.findings && (
+        <details className="small" open>
+          <summary><strong>What the research found</strong></summary>
+          <p style={{ marginBottom: 4 }}>By the end you should be able to:</p>
+          <ul>{pipeline.findings.targetPerformances.map((t) => <li key={t}>{t}</li>)}</ul>
+          {pipeline.findings.standards.length > 0 && <p className="muted">Measured against: {pipeline.findings.standards.join("; ")}</p>}
+        </details>
+      )}
+      {error && (
         <>
           <p className="error">{error}</p>
-          <button className="btn" onClick={build}>Try again</button>
+          <p className="small muted">Finished steps are saved; trying again picks up from the step that failed.</p>
+          <button className="btn" onClick={run}>Try again</button>
         </>
-      ) : (
-        <p><span className="spinner" />Mapping what you need, cutting what you don’t, and ordering it so each step builds on the last. Large curricula can take a couple of minutes.</p>
       )}
     </div>
   );
 }
 
-function Dashboard({ courseId, data }: { courseId: string; data: { course: Course; curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]>; profile: string } }) {
+function Dashboard({ courseId, data }: { courseId: string; data: { course: Course; curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]>; profile: string; planning: PublicPipeline } }) {
   const router = useRouter();
   const { curriculum, progress, plan } = data;
   const [busy, setBusy] = useState<string | null>(null);
@@ -106,7 +159,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
   const units = new Map(curriculum.modules.flatMap((m) => m.units).map((u) => [u.id, u]));
   const next = plan.next ? units.get(plan.next) : undefined;
 
-  async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice" | "project") {
+  async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice" | "project" | "drill") {
     setBusy(unit.id + kind);
     try {
       const { session } = await api<{ session: Session }>(`/api/courses/${courseId}/sessions`, { unitId: unit.id, kind });
@@ -158,6 +211,8 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
 
       {error && <p className="error">{error}</p>}
 
+      <WeakSpots skills={plan.skills} drillAvailable={plan.drillAvailable} busy={busy} onDrill={() => start({ id: "drill" }, "drill")} />
+
       {plan.reviews.length > 0 && (
         <div className="card">
           <h3>Reviews due ({plan.reviews.length})</h3>
@@ -201,6 +256,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
 
       <h2>Your curriculum</h2>
       <p className="small muted"><strong>Strategy:</strong> {curriculum.strategy}</p>
+      {data.planning.review && <PlanBuilt planning={data.planning} courseId={courseId} />}
       <RevisePlan courseId={courseId} />
       {curriculum.modules.map((m) => (
         <div key={m.id} className="card">
@@ -306,6 +362,89 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
         </button>
       </p>
     </>
+  );
+}
+
+function WeakSpots({ skills, drillAvailable, busy, onDrill }: { skills: SkillReport; drillAvailable: boolean; busy: string | null; onDrill: () => void }) {
+  const assessed = skills.weak.length + skills.confirming.length + skills.solidCount;
+  if (!assessed) return null;
+  const when = (iso: string | null) => {
+    if (!iso) return "";
+    const days = Math.round((Date.parse(iso) - Date.now()) / 86_400_000);
+    return days <= 0 ? "due now" : days === 1 ? "tomorrow" : `in ${days} days`;
+  };
+  const row = (r: SkillRow, extra: string) => (
+    <div key={r.id} className="unit">
+      <div>
+        <div>{r.text}</div>
+        <div className="small muted">{r.unitTitle} · {extra}</div>
+      </div>
+      <span className="small muted">{Math.round(r.mastery * 100)}%</span>
+    </div>
+  );
+  return (
+    <div className="card">
+      <h3>Your strengths and weak spots</h3>
+      <p className="small muted">
+        NexEd tracks every skill separately. When you miss something it keeps drilling you on fresh problems until you get it, re-checks it on another day to make sure it stuck, and only then spaces it out.
+      </p>
+      {skills.weak.length > 0 ? (
+        <>
+          <p style={{ marginBottom: 4 }}><span className="pill warn">weak · {skills.weak.length}</span> Not there yet: these get drilled until you show them.</p>
+          {skills.weak.slice(0, 6).map((r) => row(r, !r.attempts ? "needs practice" : r.wrong ? `${r.wrong} wrong of ${r.attempts} tries so far` : "right so far, but not yet enough clean solves without help"))}
+        </>
+      ) : (
+        <p className="small"><span className="pill good">no weak spots</span> Nothing you&apos;re currently getting wrong.</p>
+      )}
+      {drillAvailable && (
+        <p>
+          <button className="btn" disabled={!!busy} onClick={onDrill}>{busy === "drilldrill" ? "Starting…" : "Drill my weak spots"}</button>
+          <span className="small muted"> Fresh, varied problems until you get each one twice in a row without help.</span>
+        </p>
+      )}
+      {skills.confirming.length > 0 && (
+        <details className="small">
+          <summary><span className="pill">checking it stuck · {skills.confirming.length}</span> Got it once; re-tested on another day before it counts as solid</summary>
+          {skills.confirming.slice(0, 8).map((r) => row(r, `shown ${r.confirmations}/2 · next check ${when(r.nextCheck)}`))}
+        </details>
+      )}
+      {skills.strengths.length > 0 && (
+        <details className="small">
+          <summary><span className="pill good">solid · {skills.solidCount}</span> Your strengths, now on a spaced schedule</summary>
+          {skills.strengths.map((r) => row(r, `recall today ${Math.round(r.recall * 100)}% · next review ${when(r.nextCheck)}`))}
+        </details>
+      )}
+    </div>
+  );
+}
+
+function PlanBuilt({ planning, courseId }: { planning: PublicPipeline; courseId: string }) {
+  const r = planning.review!;
+  return (
+    <details className="card small">
+      <summary><strong>How this plan was built</strong> <span className="muted">research → knowledge map → draft → expert review → refine</span></summary>
+      <ul>
+        {planning.stages.filter((s) => s.summary).map((s) => (
+          <li key={s.stage}><strong>{s.title}:</strong> {s.summary}</li>
+        ))}
+      </ul>
+      {planning.findings && (
+        <>
+          <p style={{ marginBottom: 4 }}><strong>Target performances</strong></p>
+          <ul>{planning.findings.targetPerformances.map((t) => <li key={t}>{t}</li>)}</ul>
+        </>
+      )}
+      <p className="muted">
+        Review scores (of 5): coverage {r.scores.coverage}, sequencing {r.scores.sequencing}, efficiency {r.scores.efficiency}, rigour {r.scores.rigor}, real-world application {r.scores.application}.
+      </p>
+      {r.fixes.length > 0 && (
+        <>
+          <p style={{ marginBottom: 4 }}><strong>What the review made us fix</strong></p>
+          <ul>{r.fixes.map((f) => <li key={f}>{f}</li>)}</ul>
+        </>
+      )}
+      <p><Link href={`/courses/${courseId}/memory`}>Full research, knowledge map and review →</Link></p>
+    </details>
   );
 }
 

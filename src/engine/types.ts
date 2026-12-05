@@ -131,6 +131,10 @@ export type ObjectiveProgress = {
   reps?: number;
   /** Times forgotten after having been learned. */
   lapses?: number;
+  /** Separate sessions in which the learner showed it held, since it last slipped (skills.ts). */
+  confirmations?: number;
+  /** When the last confirmation was counted. */
+  confirmedAt?: string;
 };
 
 export type UnitStatus = "not_started" | "in_progress" | "completed" | "skipped";
@@ -167,7 +171,10 @@ export type ChatTurn = {
   note?: string;
 };
 
-export type SessionKind = "learn" | "review" | "practice" | "project";
+export type SessionKind = "learn" | "review" | "practice" | "project" | "drill";
+
+/** Weak-spot drills target the learner's weakest objectives across units (skills.ts). */
+export const DRILL_UNIT_ID = "drill";
 
 /** Practice sessions mix objectives from several units; they use this pseudo unit id. */
 export const PRACTICE_UNIT_ID = "practice";

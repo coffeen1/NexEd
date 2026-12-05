@@ -5,6 +5,7 @@ import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./type
 import { ITEM_CHECK_SYSTEM, type ItemCheck } from "./quiz-quality";
 import { LESSON_SYSTEM } from "./lesson";
 import { fakeLesson } from "./fake-lesson";
+import { CRITIQUE_SYSTEM, MAP_SYSTEM, REFINE_SYSTEM, RESEARCH_SYSTEM, type Critique, type DomainAnalysis, type KnowledgeGraph } from "./curriculum-pipeline";
 import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
 
 /**
@@ -12,10 +13,19 @@ import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification }
  * the whole app can be clicked through without an API key.
  */
 export class FakeLLM implements LLM {
+  /** `planningDelayMs` slows the curriculum pipeline stages so the demo shows its progress view. */
+  constructor(private readonly opts: { planningDelayMs?: number } = {}) {}
+
   async structured<S extends z.ZodType>({ system, user, schema, onUsage }: { system: string; user: string; schema: S; onUsage?: UsageSink }) {
     await onUsage?.(FAKE_USAGE);
+    const planning = [RESEARCH_SYSTEM, MAP_SYSTEM, CURRICULUM_SYSTEM, CRITIQUE_SYSTEM, REFINE_SYSTEM].includes(system);
+    if (planning && this.opts.planningDelayMs) await new Promise((r) => setTimeout(r, this.opts.planningDelayMs));
     let value: unknown;
     if (system === PLACEMENT_SYSTEM) value = fakeQuiz();
+    else if (system === RESEARCH_SYSTEM) value = fakeAnalysis();
+    else if (system === MAP_SYSTEM) value = fakeGraph();
+    else if (system === CRITIQUE_SYSTEM) value = fakeCritique();
+    else if (system === REFINE_SYSTEM) value = fakeRefined();
     else if (system === CURRICULUM_SYSTEM) value = fakeCurriculum();
     else if (system === REVIEW_SYSTEM) value = fakeReview(user);
     else if (system === CHECK_SYSTEM) value = fakeCheck(user);
@@ -145,4 +155,49 @@ function fakeLessonPlan(user: string): LessonPlan {
 function fakeVerification(user: string): Verification {
   const refs = [...user.matchAll(/<problem ref="([^"]+)">/g)].map((m) => m[1]);
   return { problems: refs.map((ref) => ({ ref, independentAnswer: "same", keyIsCorrect: true, correctedSteps: [], correctedAnswer: "" })) };
+}
+
+function fakeAnalysis(): DomainAnalysis {
+  return {
+    targetPerformances: [
+      { performance: "Underwrite a small multifamily acquisition and recommend a bid", conditions: "Rent roll, T-12 and a spreadsheet", criteria: "NOI normalised, value within 5% of a pro's, key risk named" },
+      { performance: "Size a senior loan and explain the lender's constraints", conditions: "Term sheet and NOI", criteria: "Binding constraint (DSCR or LTV) identified correctly" },
+    ],
+    standards: ["CCIM CI 101 financial analysis", "Typical acquisitions analyst interview case"],
+    coreSkills: ["NOI", "Cap rates", "Debt sizing", "Equity waterfalls"],
+    expertBlindSpots: ["Normalising a seller's T-12 (management fee, reserves)", "Checking rent roll against leases"],
+    misconceptions: [{ belief: "Mortgage payments reduce NOI", why: "Confusing property and owner cash flows", fix: "Same building, two owners, same NOI" }],
+    learnerStart: "Knows NOI basics; cap rate direction and waterfalls are new.",
+    traps: ["Too much theory before a real deal", "Outdated tax rules"],
+  };
+}
+
+function fakeGraph(): KnowledgeGraph {
+  const n = (id: string, name: string, importance: "essential" | "supporting" | "optional", learnerHolds = false) => ({ id, name, kind: "concept" as const, importance, learnerHolds, serves: [0] });
+  return {
+    nodes: [n("k1", "Operating income and expenses", "essential", true), n("k2", "Net operating income", "essential"), n("k3", "Cap rate valuation", "essential"), n("k4", "DSCR and LTV", "essential"), n("k5", "Mortgage market history", "optional")],
+    edges: [
+      { from: "k1", to: "k2" },
+      { from: "k2", to: "k3" },
+      { from: "k3", to: "k4" },
+    ],
+  };
+}
+
+function fakeCritique(): Critique {
+  return {
+    scores: { coverage: 4, sequencing: 5, efficiency: 4, rigor: 3, application: 4 },
+    issues: [{ severity: "major", where: "m1u1", problem: "No objective on normalising a seller's T-12, a key expert blind spot.", fix: "Add an objective to adjust a T-12 for management fees and reserves." }],
+    missing: ["Normalising a seller's T-12"],
+    verdict: "needs_changes",
+  };
+}
+
+function fakeRefined(): Curriculum {
+  const c = fakeCurriculum();
+  c.strategy = "Target performances: underwrite a small multifamily deal; size a senior loan. " + c.strategy;
+  // Same ids as the draft (so offline tests see a stable plan); the review's fix shows in the wording.
+  c.modules[0].units[0].summary = "From a seller's T-12 to a normalised NOI.";
+  c.modules[0].units[0].objectives[0].text = "Calculate NOI from a seller's T-12, normalising management fees and reserves";
+  return c;
 }
