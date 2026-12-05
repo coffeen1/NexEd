@@ -4,7 +4,7 @@ import { INVESTIGATOR_SYSTEM, type Lens } from "./field-research";
 import { CHECK_SYSTEM, CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM, REVISE_SYSTEM } from "./prompts";
 import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./types";
 import { ITEM_CHECK_SYSTEM, type ItemCheck } from "./quiz-quality";
-import { LESSON_SYSTEM } from "./lesson";
+import { LESSON_QA_SYSTEM, LESSON_SYSTEM } from "./lesson";
 import { fakeLesson } from "./fake-lesson";
 import { CRITIQUE_SYSTEM, MAP_SYSTEM, REFINE_SYSTEM, RESEARCH_SYSTEM, type Critique, type DomainAnalysis, type KnowledgeGraph } from "./curriculum-pipeline";
 import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
@@ -64,6 +64,7 @@ export class FakeLLM implements LLM {
     await onUsage?.(FAKE_USAGE);
     // Providers without web search answer the investigators from memory.
     if (system === INVESTIGATOR_SYSTEM) return JSON.stringify(FAKE_EVIDENCE[(user.match(/<angle name="(\w+)">/)?.[1] ?? "practice") as Lens]);
+    if (system === LESSON_QA_SYSTEM) return fakeLessonAnswer(user);
     if (system === PROFILE_SYSTEM) return "- Learns well from worked numeric examples.\n- Moves quickly through definitions.";
     return "ok";
   }
@@ -290,3 +291,16 @@ const FAKE_EVIDENCE: Record<Lens, { findings: { claim: string; detail: string; s
   },
 };
 
+
+/** Demo answers for "ask about this part" in a lesson. */
+function fakeLessonAnswer(user: string): string {
+  const q = (user.match(/The learner asks: """([\s\S]*)"""/)?.[1] ?? "").toLowerCase();
+  const part = user.match(/<lesson_part heading="([^"]+)">/)?.[1] ?? "this lesson";
+  if (q.includes("example"))
+    return `Here's a fresh one for **${part}**.\n\nA 6-unit building rents each unit at $1,500 a month, vacancy is 4%, and running costs are $30,000 a year.\n\n1. Potential rent: 6 × $1,500 × 12 = **$108,000**. *Start from the most it could earn.*\n2. Vacancy: 4% × $108,000 = **$4,320**, so it collects **$103,680**. *Real buildings aren't always full.*\n3. NOI: $103,680 − $30,000 = **$73,680**. *Only running costs come off.*\n\n*(Demo answer: with an AI connected, your tutor writes a new example for whatever you're reading.)*`;
+  if (q.includes("simpl"))
+    return `In one line: **what's left from the rent after paying to run the place.**\n\nImagine you rent out a single apartment. Each month the tenant pays you; you pay the property tax, insurance and repairs. What remains is that apartment's "operating income". Do the same for a whole building, for a year, allowing for some empty months, and that's NOI.\n\n*(Demo answer.)*`;
+  if (q.includes("why"))
+    return `Because the number is meant to describe the **thing being valued**, not the person who owns it. Anything that would change if a different owner bought it (their loan, their taxes) has to sit outside, or two identical buildings would get different values.\n\n*(Demo answer.)*`;
+  return `Think of it from a different angle for **${part}**: start with what comes in, take away only what it costs to keep things running, and what's left is the result the lesson is building towards. The key is deciding what counts as a running cost, and the test is whether *any* owner would have to pay it every year.\n\n*(Demo answer: with an AI connected, your tutor answers your actual question in full.)*`;
+}

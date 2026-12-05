@@ -49,9 +49,13 @@ import {
 } from "./strategy";
 import { currentRecall } from "./memory-model";
 import {
+  LESSON_FORMAT,
+  LESSON_QA_SYSTEM,
   LESSON_SYSTEM,
   LessonSchema,
   checkFeedback,
+  coursePlace,
+  lessonQaUser,
   emptyLessonProgress,
   gradeLessonQuiz,
   lessonResultBrief,
@@ -720,7 +724,7 @@ export class NexEd {
     const progress = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, `lesson-progress/${unitId}`)) ?? emptyLessonProgress();
     // Feedback already earned stays visible when the learner comes back.
     const feedback = Object.fromEntries(
-      lesson.sections.filter((s) => progress.checks[s.id]).map((s) => [s.id, checkFeedback(s)]),
+      lesson.sections.filter((s) => s.check && progress.checks[s.id]).map((s) => [s.id, checkFeedback(s)!]),
     );
     return {
       unit: { id: unit.id, title: unit.title, summary: unit.summary, estimatedMinutes: unit.estimatedMinutes, objectives: unit.objectives },
@@ -735,16 +739,24 @@ export class NexEd {
 
   private async ensureLesson(learnerId: string, courseId: string, request: CourseRequest, unit: Unit): Promise<Lesson> {
     const name = `lessons/${unit.id}`;
+    // A lesson written in an older, thinner format is rewritten in the current one.
+    const current = (l: Lesson | null): l is Lesson => !!l && (l.format ?? 1) >= LESSON_FORMAT;
     const existing = await this.storage.getDoc<Lesson>(learnerId, courseId, name);
-    if (existing) return existing;
+    if (current(existing)) return existing;
     return this.withLock(`${learnerId}/${courseId}/lesson/${unit.id}`, async () => {
       const again = await this.storage.getDoc<Lesson>(learnerId, courseId, name);
-      if (again) return again;
+      if (current(again)) return again;
+      if (again) {
+        // Part ids and questions change with the rewrite, so earlier answers no longer line up. Mastery already earned stays.
+        const old = await this.storage.getDoc<LessonProgress>(learnerId, courseId, `lesson-progress/${unit.id}`);
+        if (old) await this.storage.saveDoc(learnerId, courseId, `lesson-progress/${unit.id}`, emptyLessonProgress());
+      }
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
       // The lesson is built on the verified answer key so the two agree.
       const plan = await this.ensureLessonPlan(learnerId, courseId, request, unit);
       const raw = await this.llm.structured({
         system: LESSON_SYSTEM,
-        user: lessonUser(request, unit, plan ? lessonPlanBrief(plan, unit.objectives.map((o) => o.id)) : null) + (await this.classGrounding(learnerId, courseId, unitQuery(unit), unit)),
+        user: lessonUser(request, unit, plan ? lessonPlanBrief(plan, unit.objectives.map((o) => o.id)) : null, coursePlace(curriculum, unit.id)) + (await this.classGrounding(learnerId, courseId, unitQuery(unit), unit)),
         schema: LessonSchema,
         effort: "medium",
         onUsage: await this.meter(learnerId, courseId, "lesson"),
@@ -763,7 +775,7 @@ export class NexEd {
    * that fails becomes an explain-in-your-own-words check instead of vanishing.
    */
   private async gateLessonItems(learnerId: string, courseId: string, topic: string, lesson: Lesson, unit: Unit): Promise<Lesson> {
-    const checks = lesson.sections.filter((s) => s.check.kind === "choice").map((s) => ({ id: `check-${s.id}`, prompt: s.check.prompt, options: s.check.options, correctIndex: s.check.correctIndex }));
+    const checks = lesson.sections.flatMap((s) => (s.check?.kind === "choice" ? [{ id: `check-${s.id}`, prompt: s.check.prompt, options: s.check.options, correctIndex: s.check.correctIndex }] : []));
     let verdicts: ItemCheck | null = null;
     try {
       verdicts = await this.llm.structured({ system: ITEM_CHECK_SYSTEM, user: itemCheckUser(topic, [...lesson.quiz, ...checks]), schema: ItemCheckSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "check") });
@@ -777,7 +789,7 @@ export class NexEd {
     if (dropped.length) console.warn(`[nexed] lesson ${unit.id}: dropped or converted ${dropped.length} item(s):`, dropped);
     const byId = new Map(gatedChecks.items.map((c) => [c.id, c]));
     const sections = lesson.sections.map((s) => {
-      if (s.check.kind !== "choice") return s;
+      if (s.check?.kind !== "choice") return s;
       const kept = byId.get(`check-${s.id}`);
       if (kept) return { ...s, check: { ...s.check, options: kept.options, correctIndex: kept.correctIndex } };
       return { ...s, check: { ...s.check, kind: "recall" as const, options: [], correctIndex: 0, keyPoints: s.check.keyPoints.length ? s.check.keyPoints : [s.check.explanation] } };
@@ -800,6 +812,7 @@ export class NexEd {
       const lesson = await this.mustLesson(learnerId, courseId, unitId);
       const section = lesson.sections.find((s) => s.id === sectionId);
       if (!section) throw new NotFoundError("Section not found");
+      if (!section.check) throw new Error("This part has no check");
       const name = `lesson-progress/${unitId}`;
       const progress = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, name)) ?? emptyLessonProgress();
       const prev = progress.checks[sectionId];
@@ -815,8 +828,52 @@ export class NexEd {
         if (!prev) progress.checks[sectionId] = { text: answer.text.trim().slice(0, 4000), at };
       }
       await this.storage.saveDoc(learnerId, courseId, name, progress);
-      return { feedback: checkFeedback(section), answer: progress.checks[sectionId] };
+      return { feedback: checkFeedback(section)!, answer: progress.checks[sectionId] };
     });
+  }
+
+  /** Mark a part without a check as read, so the next part opens. */
+  markLessonRead(learnerId: string, courseId: string, unitId: string, sectionId: string) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const lesson = await this.mustLesson(learnerId, courseId, unitId);
+      if (!lesson.sections.some((s) => s.id === sectionId)) throw new NotFoundError("Section not found");
+      const name = `lesson-progress/${unitId}`;
+      const progress = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, name)) ?? emptyLessonProgress();
+      progress.read = { ...(progress.read ?? {}), [sectionId]: progress.read?.[sectionId] ?? new Date().toISOString() };
+      await this.storage.saveDoc(learnerId, courseId, name, progress);
+      return { read: progress.read };
+    });
+  }
+
+  /**
+   * Answer a question the learner asks while reading a part of the lesson
+   * ("explain it another way", "why does this work?"). The answer is saved so
+   * the tutor later knows what the learner wondered about.
+   */
+  async askAboutLesson(learnerId: string, courseId: string, unitId: string, sectionId: string | null, question: string) {
+    const course = await this.mustCourse(learnerId, courseId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    const unit = findUnit(curriculum, unitId);
+    if (!unit) throw new NotFoundError("Unit not found");
+    const lesson = await this.mustLesson(learnerId, courseId, unitId);
+    if (sectionId && !lesson.sections.some((s) => s.id === sectionId)) throw new NotFoundError("Section not found");
+    const name = `lesson-progress/${unitId}`;
+    const before = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, name)) ?? emptyLessonProgress();
+    const answer = (
+      await this.llm.text({
+        system: LESSON_QA_SYSTEM,
+        user: lessonQaUser(course.request, unit, lesson, sectionId, question, before.questions ?? []) + (await this.classGrounding(learnerId, courseId, `${unit.title} ${question}`, unit)),
+        effort: "low",
+        onUsage: await this.meter(learnerId, courseId, "lesson"),
+      })
+    ).trim();
+    const entry = { sectionId, question: question.trim().slice(0, 1000), answer: answer.slice(0, 6000), at: new Date().toISOString() };
+    await this.withLock(`${learnerId}/${courseId}`, async () => {
+      const progress = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, name)) ?? emptyLessonProgress();
+      progress.questions = [...(progress.questions ?? []), entry].slice(-40);
+      await this.storage.saveDoc(learnerId, courseId, name, progress);
+    });
+    return entry;
   }
 
   /** Save the end-of-lesson free recall, then reveal the takeaways to compare against. */
@@ -865,7 +922,7 @@ export class NexEd {
         await this.storage.appendJournal(
           learnerId,
           courseId,
-          `## ${now.toISOString().slice(0, 10)} · Lesson: ${unit.title}\n\nRead the lesson and answered ${Object.keys(lp.checks).length}/${lesson.sections.length} section checks. Quiz ${Math.round(graded.score * 100)}%.${graded.missed.length ? ` Missed: ${graded.missed.join(", ")}.` : ""}`,
+          `## ${now.toISOString().slice(0, 10)} · Lesson: ${unit.title}\n\nRead the lesson and answered ${Object.keys(lp.checks).length}/${lesson.sections.filter((s) => s.check).length} section checks${lp.questions?.length ? `, asked ${lp.questions.length} question(s)` : ""}. Quiz ${Math.round(graded.score * 100)}%.${graded.missed.length ? ` Missed: ${graded.missed.join(", ")}.` : ""}`,
         );
       }
       return { score: graded.score, missed: graded.missed, missedText: unit.objectives.filter((o) => graded.missed.includes(o.id)).map((o) => o.text), answers: graded.answers, feedback: graded.feedback };
