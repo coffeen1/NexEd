@@ -3,6 +3,8 @@ import type { ChatMessage, LLM, UsageSink } from "./llm";
 import { CHECK_SYSTEM, CURRICULUM_SYSTEM, PLACEMENT_SYSTEM, PROFILE_SYSTEM, REVIEW_SYSTEM, REVISE_SYSTEM } from "./prompts";
 import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./types";
 import { ITEM_CHECK_SYSTEM, type ItemCheck } from "./quiz-quality";
+import { LESSON_SYSTEM } from "./lesson";
+import { fakeLesson } from "./fake-lesson";
 import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
 
 /**
@@ -19,6 +21,7 @@ export class FakeLLM implements LLM {
     else if (system === CHECK_SYSTEM) value = fakeCheck(user);
     else if (system === REVISE_SYSTEM) value = fakeRevision();
     else if (system === LESSON_PLAN_SYSTEM) value = fakeLessonPlan(user);
+    else if (system === LESSON_SYSTEM) value = fakeLesson(user);
     else if (system === VERIFY_SYSTEM) value = fakeVerification(user);
     else if (system === ITEM_CHECK_SYSTEM) value = fakeItemCheck(user);
     else throw new Error("FakeLLM: unknown structured prompt");

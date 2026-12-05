@@ -179,7 +179,11 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
           <p className="small muted" style={{ margin: 0 }}>Up next</p>
           <h3>{next.title}</h3>
           <p className="muted small">{next.summary} · {minutesLabel(next.estimatedMinutes)}</p>
-          <button className="btn" disabled={!!busy} onClick={() => start(next, "learn")}>{busy === next.id + "learn" ? "Starting…" : progress.units[next.id]?.status === "in_progress" ? "Continue learning" : "Start learning"}</button>
+          <p style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 0 }}>
+            <Link className="btn" href={`/courses/${courseId}/lesson/${next.id}`}>{progress.units[next.id]?.status === "in_progress" ? "Continue the lesson" : "Start the lesson"}</Link>
+            <button className="btn btn-ghost" disabled={!!busy} onClick={() => start(next, "learn")}>{busy === next.id + "learn" ? "Starting…" : "Practice with tutor"}</button>
+          </p>
+          <p className="small muted" style={{ marginBottom: 0 }}>The lesson teaches it (reading, narrated explainers, questions as you go, then a quiz). The tutor then checks you can use it on fresh problems.</p>
         </div>
       ) : (
         data.course.status === "completed" && <div className="card"><h3>🎉 Curriculum complete</h3><p className="muted">Keep doing your reviews to hold on to it.</p></div>
@@ -218,13 +222,18 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
                   </div>
                 </div>
                 <div className="unit-actions">
+                  {!locked && (
+                    <Link className="small" href={`/courses/${courseId}/lesson/${u.id}`} title="Read and watch the lesson, with questions along the way">
+                      Lesson
+                    </Link>
+                  )}
                   {status !== "completed" && status !== "skipped" && (
                     <Link className="small" href={`/courses/${courseId}/test-out/${u.id}`} title="Already know this? Pass a quick check to skip it">
                       Test out
                     </Link>
                   )}
                   <button className="btn btn-small btn-ghost" disabled={!!busy || locked} title={locked ? "Finish its prerequisites first" : ""} onClick={() => start(u, status === "completed" || status === "skipped" ? "review" : "learn")}>
-                    {locked ? "Locked" : status === "completed" || status === "skipped" ? "Review" : "Learn"}
+                    {locked ? "Locked" : status === "completed" || status === "skipped" ? "Review" : "Tutor"}
                   </button>
                 </div>
               </div>

@@ -209,6 +209,8 @@ export function tutorContext(args: {
   project?: Project | null;
   /** Hidden answer key and dialogue plan (lesson-plan.ts). */
   lessonPlan?: string | null;
+  /** What the learner did in this unit's written lesson and quiz (lesson.ts). */
+  lessonResult?: string | null;
   /** Teaching strategy for this learner and session (strategy.ts). */
   strategy?: string | null;
   /** Plain-text evidence on the objectives in scope, from the event log. */
@@ -220,7 +222,7 @@ export function tutorContext(args: {
   /** The material depends on facts that change over time or by place. */
   timeSensitive?: boolean;
 }): string {
-  const { request, curriculum, progress, unit, session, profile, journalTail, warmup = [], project, lessonPlan, strategy, history, domains = [], daysAway, timeSensitive = false } = args;
+  const { request, curriculum, progress, unit, session, profile, journalTail, warmup = [], project, lessonPlan, lessonResult, strategy, history, domains = [], daysAway, timeSensitive = false } = args;
   const objectiveLines = unit.objectives
     .filter((o) => session.objectiveIds.includes(o.id))
     .map((o) => `- [${o.id}] ${o.text} (current mastery ${(progress.objectives[o.id]?.mastery ?? 0).toFixed(2)})`)
@@ -237,6 +239,7 @@ export function tutorContext(args: {
   const planBlock = lessonPlan
     ? `\n<lesson_plan note="hidden answer key: never show it or its solutions before the learner has attempted the problem">\n${lessonPlan}\n</lesson_plan>\n`
     : "";
+  const lessonBlock = lessonResult ? `\n<lesson_done>\n${lessonResult}\n</lesson_done>\n` : "";
   const strategyBlock = strategy ? `\n<teaching_strategy note="how to teach this learner today">\n${strategy}\n</teaching_strategy>\n` : "";
   const domainBlock = domains.length
     ? `\n<subject_moves note="evidence-based moves for this kind of material; they add to the protocol">\n${domains.map((d) => DOMAIN_MOVES[d]).join("\n")}\n</subject_moves>\n`
@@ -263,7 +266,7 @@ ${unit.title}: ${unit.summary}
 Objectives in scope:
 ${objectiveLines}
 </this_unit>
-${warmupBlock}${projectBlock}${planBlock}${strategyBlock}${domainBlock}${timeBlock}${historyBlock}
+${warmupBlock}${projectBlock}${planBlock}${lessonBlock}${strategyBlock}${domainBlock}${timeBlock}${historyBlock}
 <learner_profile>
 ${profile.trim() || "No profile yet: this is an early session."}
 </learner_profile>

@@ -7,7 +7,7 @@ You tell NexEd a topic, your current level and the level you want to reach. It:
 1. **Measures** what you already know with a short placement quiz.
 2. **Plans** a full curriculum: modules, units and concrete objectives, ordered by dependency, with what you already know cut out and the highest-leverage material first.
 3. **Remembers** you in a per-course memory folder: mastery of every objective, a spaced-review schedule, a learner profile and a journal of every session.
-4. **Teaches** you through it one unit at a time with an AI tutor built on learning science: retrieval warm-ups, worked then faded examples, Socratic questions with minimal hints, misconception repair, and an unaided transfer problem before anything counts as mastered.
+4. **Teaches** each unit first with a **lesson** you read and watch: short parts, each with a narrated animated explainer (made in the browser, no video files) and a written explanation with a worked example, a question that stops you before the next part, a write-it-from-memory recap, and a quiz at the end. Then it **practises** the unit with an AI tutor built on learning science: retrieval warm-ups, worked then faded examples, Socratic questions with minimal hints, misconception repair, and an unaided transfer problem before anything counts as mastered.
 5. **Reviews** what you learned on a spaced schedule so it sticks, and offers **mixed practice**: varied problems across units you have studied, weakest areas first.
 6. **Applies** each module in a realistic project with a deliverable and an expert rubric, coached like a mentor would.
 7. **Measures honestly**: mastery is calibrated from counted evidence (being told earns nothing, hints earn partial credit), and reviews follow a forgetting-curve model so they land just before you'd forget.
@@ -61,6 +61,8 @@ data/learners/<learner>/courses/<course>/
   journal.md        one entry per session: what was covered, evidence, what's next
   sessions/*.json   full tutoring transcripts
   checks/*.json     test-out quizzes
+  lessons/*.json    each unit's lesson (reading, explainer scenes, checks, quiz with answer keys)
+  lesson-progress/*.json  your answers to a lesson's checks, your recap and quiz result
   history/*.json    earlier versions of the plan
   usage.json        tokens and estimated AI cost, per purpose
 ```
@@ -89,6 +91,7 @@ src/engine/
   service.ts             the learning loop: create → placement → plan → session ⇄ tutor → review
   scheduler.ts           pure logic: next unit, prerequisites, warm-ups, practice, progress updates
   memory-model.ts        pure logic: forgetting curve, review scheduling, calibrated mastery
+  lesson.ts              unit lessons: schema, prompt, grading, what the tutor is told afterwards
   prompts.ts             every prompt in one place
   llm.ts                 model port + Anthropic implementation (Claude, structured outputs, streaming)
   fake-llm.ts            offline model for tests and demos
