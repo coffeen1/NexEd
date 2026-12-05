@@ -57,6 +57,9 @@ export async function listChatGPTModels(tokens: ChatGPTTokens, fetchImpl: typeof
 
 type InputItem = { role: "user" | "assistant"; content: string };
 
+/** A JSON Schema the reply must follow (Responses API structured output). */
+type JsonFormat = { name: string; schema: Record<string, unknown> };
+
 /** System prompts aren't allowed, so the instructions travel as the first user turn. */
 export function toInput(system: string, messages: ChatMessage[]): InputItem[] {
   const preamble = `Instructions for this conversation (follow them throughout):\n\n${system}`;
@@ -122,7 +125,10 @@ export class ChatGPTLLM implements LLM {
   /** Whether this model accepted the hosted web_search tool; false once it refuses. */
   private searchable = new Map<string, boolean>();
 
-  private async *run(input: InputItem[], onUsage?: UsageSink, effort?: Effort, search?: SearchCollector): AsyncGenerator<string> {
+  /** Whether this model accepted strict JSON-schema output; false once it refuses. */
+  private strictable = new Map<string, boolean>();
+
+  private async *run(input: InputItem[], onUsage?: UsageSink, effort?: Effort, search?: SearchCollector, format?: JsonFormat): AsyncGenerator<string> {
     const conn = await this.tokens.connection();
     if (!conn.model) throw new Error("Pick a ChatGPT model in Settings first.");
     const model = conn.model;
@@ -135,6 +141,10 @@ export class ChatGPTLLM implements LLM {
     // Live web search is the hosted `web_search` tool (as Codex uses it with a
     // ChatGPT sign-in). If the model or plan refuses it, carry on without.
     let withSearch = !!search && this.searchable.get(model) !== false;
+    // Structured replies ask for strict JSON-schema output, so ChatGPT can't
+    // drop a field or invent a value. A schema or model that refuses it falls
+    // back to asking in the prompt (still validated with zod).
+    let withFormat = !!format && this.strictable.get(model) !== false;
     let res: Response | null = null;
     for (let i = 0; i < candidates.length; ) {
       const level = candidates[i];
@@ -148,11 +158,18 @@ export class ChatGPTLLM implements LLM {
           stream: true,
           ...(level ? { reasoning: { effort: level } } : {}),
           ...(withSearch ? { tools: [{ type: "web_search" }], tool_choice: "auto", include: ["web_search_call.action.sources"] } : {}),
+          ...(withFormat && format ? { text: { format: { type: "json_schema", name: format.name, strict: true, schema: format.schema } } } : {}),
         }),
       });
       if (res.status !== 400) break;
       const err = (await res.clone().json().catch(() => ({}))) as { error?: { message?: string; param?: string } };
       const why = `${err.error?.param ?? ""} ${err.error?.message ?? ""}`;
+      if (withFormat && /text|format|schema/i.test(why)) {
+        withFormat = false;
+        if (!/schema/i.test(why)) this.strictable.set(model, false);
+        console.warn(`[nexed] ChatGPT refused strict JSON output; asking in the prompt instead: ${why.trim()}`);
+        continue;
+      }
       if (withSearch && /tool|web_search|include/i.test(why)) {
         withSearch = false;
         this.searchable.set(model, false);
@@ -198,22 +215,24 @@ export class ChatGPTLLM implements LLM {
     if (!completed) throw new Error("ChatGPT stopped before finishing its answer. Please try again.");
   }
 
-  private async collect(input: InputItem[], onUsage?: UsageSink, effort?: Effort): Promise<string> {
+  private async collect(input: InputItem[], onUsage?: UsageSink, effort?: Effort, format?: JsonFormat): Promise<string> {
     let out = "";
-    for await (const chunk of this.run(input, onUsage, effort)) out += chunk;
+    for await (const chunk of this.run(input, onUsage, effort, undefined, format)) out += chunk;
     return out;
   }
 
   async structured<S extends z.ZodType>({ system, user, schema, onUsage, effort }: { system: string; user: string; schema: S; onUsage?: UsageSink; effort?: Effort }): Promise<z.infer<S>> {
-    const jsonSchema = JSON.stringify(z.toJSONSchema(schema));
-    const ask = `${user}\n\nReply with a single JSON object and nothing else (no prose, no code fences). It must match this JSON Schema:\n${jsonSchema}`;
+    const json = z.toJSONSchema(schema) as Record<string, unknown>;
+    const format: JsonFormat = { name: "reply", schema: json };
+    const ask = `${user}\n\nReply with a single JSON object and nothing else (no prose, no code fences). It must match this JSON Schema:\n${JSON.stringify(json)}`;
     let input = toInput(system, [{ role: "user", content: ask }]);
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const raw = await this.collect(input, onUsage, effort);
+      const raw = await this.collect(input, onUsage, effort, format);
       const parsed = schema.safeParse(extractJson(raw));
       if (parsed.success) return parsed.data as z.infer<S>;
       lastError = parsed.error.message;
+      console.warn(`[nexed] ChatGPT reply ${attempt + 1} didn't match the schema:`, lastError.slice(0, 2000));
       input = [...input, { role: "assistant", content: raw }, { role: "user", content: `That didn't match the schema:\n${lastError}\nReply again with only the corrected JSON object.` }];
     }
     throw new Error("ChatGPT returned output that did not match the expected format. Please try again.");
