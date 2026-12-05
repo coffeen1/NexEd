@@ -70,6 +70,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
   const audioScene = useRef(-1);
   const spoken = useRef<{ scene: number; fromStart: boolean; done: boolean } | null>(null);
   const prefetchRun = useRef(0);
+  const prefetching = useRef(false);
   const live = useRef({ mode, voice, rate, durations, playing });
   live.current = { mode, voice, rate, durations, playing };
   const onFinishedRef = useRef(onFinished);
@@ -116,11 +117,13 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
     async (from: number) => {
       if (!studio) return;
       const run = ++prefetchRun.current;
+      prefetching.current = true;
       const v = live.current.voice;
       try {
         await studio.load();
       } catch {
         if (run !== prefetchRun.current) return;
+        prefetching.current = false;
         setNotice("The studio voice couldn't load in this browser, so the explainer is using your browser's voice.");
         setMode(canSpeak ? "browser" : "off");
         return;
@@ -147,6 +150,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
           // A clip that fails falls back to timing by estimate.
         }
       }
+      if (run === prefetchRun.current) prefetching.current = false;
     },
     [studio, scenes, canSpeak, locate],
   );
@@ -154,12 +158,29 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
   // Changing voice or engine starts the narration over from the current point.
   useEffect(() => {
     prefetchRun.current++;
+    prefetching.current = false;
     clips.current.clear();
     setReady(scenes.map(() => false));
     silenceAll();
     if (mode === "studio" && live.current.playing) void prefetch(locate(tRef.current).i);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, voice]);
+
+  // Prepare the narration as soon as the explainer is on screen, so it is
+  // usually ready before the learner presses play (on-device generation can be
+  // slower than real time on some computers).
+  useEffect(() => {
+    const el = playerRef.current;
+    if (!el || mode !== "studio" || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        io.disconnect();
+        if (!clips.current.size) void prefetch(locate(tRef.current).i);
+      }
+    }, { rootMargin: "200px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [mode, voice, prefetch, locate]);
 
   const finish = useCallback(() => {
     silenceAll();
@@ -277,7 +298,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
     setStarted(true);
     setPlaying(true);
     setMenu(false);
-    if (mode === "studio") void prefetch(locate(atEnd ? 0 : tRef.current).i);
+    if (mode === "studio" && !prefetching.current) void prefetch(locate(atEnd ? 0 : tRef.current).i);
   }
 
   function seek(time: number) {

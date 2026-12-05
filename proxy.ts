@@ -6,6 +6,21 @@ import { ACCESS_COOKIE, gateState, hasAccess } from "./src/platform/access-gate"
  * Self-hosted installs without NEXED_ACCESS_PASSWORD pass straight through.
  */
 export async function proxy(req: NextRequest) {
+  const res = await gate(req);
+  // Lesson pages are cross-origin isolated so the on-device narrator
+  // (public/tts-worker.js) can run its model on several CPU threads, which makes
+  // it several times faster. "credentialless" still lets the page load the
+  // public cross-origin model and runtime files.
+  if (res.status < 300 && (LESSON_PAGE.test(req.nextUrl.pathname) || req.nextUrl.pathname === "/tts-worker.js")) {
+    res.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+    res.headers.set("Cross-Origin-Embedder-Policy", "credentialless");
+  }
+  return res;
+}
+
+const LESSON_PAGE = /^\/courses\/[^/]+\/lesson\/[^/]+\/?$/;
+
+async function gate(req: NextRequest) {
   const state = gateState();
   if (state === "open") return NextResponse.next();
 
