@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm";
 import { Explainer } from "@/components/Explainer";
 import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
+import { preferredVoice, studioNarrator, warmUpNarrator } from "@/lib/narrator";
 import type { LessonProgress, PublicLesson, SelfRating } from "@/src/engine/lesson";
 import type { Session } from "@/src/engine/types";
 
@@ -33,6 +34,8 @@ const sectionDone = (v: LessonView, id: string) => {
 
 export default function LessonPage() {
   const { courseId, unitId } = useParams<{ courseId: string; unitId: string }>();
+  // Start loading the narrator while the lesson itself loads.
+  useEffect(() => warmUpNarrator(), []);
   const [view, setView] = useState<LessonView | null>(null);
   const [error, setError] = useState("");
   const url = `/api/courses/${courseId}/units/${unitId}/lesson`;
@@ -73,6 +76,15 @@ function LessonBody({ courseId, url, view, setView }: { courseId: string; url: s
   const stepsDone = doneCount + (view.progress.recall ? 1 : 0) + (view.progress.quiz ? 1 : 0);
   const lastRef = useRef<HTMLDivElement>(null);
   const prevDone = useRef(doneCount);
+
+  // Prepare narration for every explainer in the lesson now, in order, so later
+  // parts are ready by the time the learner reaches them.
+  useEffect(() => {
+    const voice = preferredVoice();
+    const narrator = studioNarrator();
+    if (!voice || !narrator) return;
+    for (const s of lesson.sections) for (const scene of s.explainer) narrator.clip(scene.narration, voice).catch(() => undefined);
+  }, [lesson]);
 
   useEffect(() => {
     if (doneCount > prevDone.current) lastRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });

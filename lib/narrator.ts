@@ -106,11 +106,13 @@ class StudioNarrator {
   }
 
   /** A narrated clip for this text, from memory, the on-disk cache, or freshly generated. */
-  clip(text: string, voice: StudioVoice): Promise<Clip> {
+  clip(text: string, voice: StudioVoice, priority = 0): Promise<Clip> {
     const key = `${voice}:${text}`;
     let c = this.clips.get(key);
-    if (!c) {
-      c = this.make(text, voice, key);
+    if (c) {
+      if (priority) this.prioritize([text], voice);
+    } else {
+      c = this.make(text, voice, key, priority);
       c.catch(() => this.clips.delete(key));
       this.clips.set(key, c);
     }
@@ -122,20 +124,95 @@ class StudioNarrator {
     return this.clips.has(`${voice}:${text}`);
   }
 
-  private async make(text: string, voice: StudioVoice, key: string): Promise<Clip> {
+  private async make(text: string, voice: StudioVoice, key: string, priority: number): Promise<Clip> {
     const cacheKey = cacheUrl(key);
+    // Ready-made narration shipped with the app (demo lessons): instant, no model needed.
+    const shipped = (await manifest())[clipName(key)];
+    if (shipped) {
+      try {
+        const blob = await (await fetch(shipped.src)).blob();
+        return { url: URL.createObjectURL(blob), duration: shipped.duration };
+      } catch {
+        // Fall through to the cache or the on-device voice.
+      }
+    }
     const cached = await cacheGet(cacheKey);
     if (cached) return cached;
-    await this.load();
-    if (!this.worker) throw new Error(this.state.message ?? "The voice isn't available.");
-    const id = this.nextId++;
-    const made = await new Promise<Clip & { blob: Blob }>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.worker!.postMessage({ type: "generate", id, text, voice });
-    });
+    const made = await this.enqueue(text, voice, priority);
     void cachePut(cacheKey, made.blob);
     return { url: made.url, duration: made.duration };
   }
+
+  // Generation queue: one clip at a time in the worker, most urgent first, so
+  // the scene the learner is about to hear jumps ahead of background work.
+  private jobs: { text: string; voice: StudioVoice; priority: number; seq: number; done: Pending }[] = [];
+  private busy = false;
+  private seq = 0;
+
+  private enqueue(text: string, voice: StudioVoice, priority: number): Promise<Clip & { blob: Blob }> {
+    return new Promise((resolve, reject) => {
+      this.jobs.push({ text, voice, priority, seq: this.seq++, done: { resolve, reject } });
+      void this.pump();
+    });
+  }
+
+  /** Move already-queued clips for these texts to the front. */
+  prioritize(texts: string[], voice: StudioVoice) {
+    const want = new Map(texts.map((t, i) => [t, i]));
+    for (const j of this.jobs) if (j.voice === voice && want.has(j.text)) j.priority = 1000 - want.get(j.text)!;
+  }
+
+  private async pump() {
+    if (this.busy || !this.jobs.length) return;
+    this.busy = true;
+    try {
+      await this.load();
+    } catch (e) {
+      this.jobs.splice(0).forEach((j) => j.done.reject(e as Error));
+      this.busy = false;
+      return;
+    }
+    while (this.jobs.length && this.worker) {
+      this.jobs.sort((a, b) => b.priority - a.priority || a.seq - b.seq);
+      const job = this.jobs.shift()!;
+      const id = this.nextId++;
+      try {
+        const made = await new Promise<Clip & { blob: Blob }>((resolve, reject) => {
+          this.pending.set(id, { resolve, reject });
+          this.worker!.postMessage({ type: "generate", id, text: job.text, voice: job.voice });
+        });
+        job.done.resolve(made);
+      } catch (e) {
+        job.done.reject(e as Error);
+      }
+    }
+    this.jobs.splice(0).forEach((j) => j.done.reject(new Error(this.state.message ?? "The voice stopped.")));
+    this.busy = false;
+  }
+}
+
+/** Load the voice in the background ahead of need (course page, lesson page). */
+export function warmUpNarrator() {
+  if (typeof window === "undefined") return;
+  if (localStorage.getItem("nexed.voice.mode") && localStorage.getItem("nexed.voice.mode") !== "studio") return;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (conn?.saveData) return;
+  const n = studioNarrator();
+  if (!n) return;
+  void manifest();
+  // Let the page finish its own work first.
+  const start = () => void n.load().catch(() => undefined);
+  if ("requestIdleCallback" in window) (window as Window & { requestIdleCallback: (cb: () => void, o?: object) => void }).requestIdleCallback(start, { timeout: 3000 });
+  else setTimeout(start, 1500);
+}
+
+/** The voice the learner chose, for preparing narration before an explainer mounts. */
+export function preferredVoice(): StudioVoice | null {
+  if (typeof window === "undefined") return null;
+  const mode = localStorage.getItem("nexed.voice.mode");
+  if (mode && mode !== "studio") return null;
+  const v = localStorage.getItem("nexed.voice.id") as StudioVoice | null;
+  return v && STUDIO_VOICES.some((x) => x.id === v) ? v : "af_heart";
 }
 
 let studio: StudioNarrator | null = null;
@@ -149,10 +226,25 @@ export function studioNarrator(): StudioNarrator | null {
 
 const CACHE = "nexed-narration-v1";
 
-function cacheUrl(key: string) {
+/** Stable name for a voice+text pair; also names the shipped files in public/narration. */
+export function clipName(key: string) {
   let h = 2166136261;
   for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
-  return `/__narration/${(h >>> 0).toString(36)}-${key.length}.wav`;
+  return `${(h >>> 0).toString(36)}-${key.length}`;
+}
+
+function cacheUrl(key: string) {
+  return `/__narration/${clipName(key)}.wav`;
+}
+
+type Manifest = Record<string, { src: string; duration: number }>;
+let manifestPromise: Promise<Manifest> | null = null;
+/** Narration pre-recorded with the same voices (scripts/render-narration.py), shipped as static files. */
+function manifest(): Promise<Manifest> {
+  manifestPromise ??= fetch("/narration/manifest.json")
+    .then((r) => (r.ok ? r.json() : {}))
+    .catch(() => ({}));
+  return manifestPromise;
 }
 
 async function cacheGet(url: string): Promise<Clip | null> {

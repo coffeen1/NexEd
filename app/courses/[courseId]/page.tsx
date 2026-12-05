@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
+import { warmUpNarrator } from "@/lib/narrator";
 import { levelShort } from "@/lib/levels";
 import type { UsageTotals } from "@/src/engine/usage";
 import type { PublicPipeline } from "@/src/engine/curriculum-pipeline";
@@ -158,6 +159,8 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
   const [error, setError] = useState("");
   const units = new Map(curriculum.modules.flatMap((m) => m.units).map((u) => [u.id, u]));
   const next = plan.next ? units.get(plan.next) : undefined;
+  // Lessons open with a narrated explainer: get the voice ready in the background.
+  useEffect(() => warmUpNarrator(), []);
 
   async function start(unit: Pick<Unit, "id">, kind: "learn" | "review" | "practice" | "project" | "drill") {
     setBusy(unit.id + kind);
@@ -235,7 +238,8 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
           <h3>{next.title}</h3>
           <p className="muted small">{next.summary} · {minutesLabel(next.estimatedMinutes)}</p>
           <p style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 0 }}>
-            <Link className="btn" href={`/courses/${courseId}/lesson/${next.id}`}>{progress.units[next.id]?.status === "in_progress" ? "Continue the lesson" : "Start the lesson"}</Link>
+            {/* A full page load (not client navigation) so the lesson page is cross-origin isolated and the narrator can use several CPU threads. */}
+            <a className="btn" href={`/courses/${courseId}/lesson/${next.id}`}>{progress.units[next.id]?.status === "in_progress" ? "Continue the lesson" : "Start the lesson"}</a>
             <button className="btn btn-ghost" disabled={!!busy} onClick={() => start(next, "learn")}>{busy === next.id + "learn" ? "Starting…" : "Practice with tutor"}</button>
           </p>
           <p className="small muted" style={{ marginBottom: 0 }}>The lesson teaches it (reading, narrated explainers, questions as you go, then a quiz). The tutor then checks you can use it on fresh problems.</p>
@@ -279,9 +283,9 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
                 </div>
                 <div className="unit-actions">
                   {!locked && (
-                    <Link className="small" href={`/courses/${courseId}/lesson/${u.id}`} title="Read and watch the lesson, with questions along the way">
+                    <a className="small" href={`/courses/${courseId}/lesson/${u.id}`} title="Read and watch the lesson, with questions along the way">
                       Lesson
-                    </Link>
+                    </a>
                   )}
                   {status !== "completed" && status !== "skipped" && (
                     <Link className="small" href={`/courses/${courseId}/test-out/${u.id}`} title="Already know this? Pass a quick check to skip it">
