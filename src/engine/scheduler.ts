@@ -76,12 +76,21 @@ export function availableUnits(curriculum: Curriculum, progress: Progress): Unit
  * The next unit to learn. In-progress units come first (finish what you
  * started), then core before important before optional, then curriculum order.
  */
-export function nextUnit(curriculum: Curriculum, progress: Progress): Unit | undefined {
+/**
+ * `deadlines` (class courses): unit id → days until the soonest upcoming
+ * quiz or exam it prepares for. Units for a nearer assessment come first.
+ */
+export function nextUnit(curriculum: Curriculum, progress: Progress, deadlines?: Record<string, number>): Unit | undefined {
   const rank = { core: 0, important: 1, optional: 2 } as const;
   const order = new Map(allUnits(curriculum).map((u, i) => [u.id, i]));
   return availableUnits(curriculum, progress).sort((a, b) => {
     const ip = Number(progress.units[b.id]?.status === "in_progress") - Number(progress.units[a.id]?.status === "in_progress");
     if (ip !== 0) return ip;
+    if (deadlines) {
+      const da = deadlines[a.id] ?? Infinity;
+      const db = deadlines[b.id] ?? Infinity;
+      if (da !== db) return da - db;
+    }
     if (rank[a.priority] !== rank[b.priority]) return rank[a.priority] - rank[b.priority];
     return order.get(a.id)! - order.get(b.id)!;
   })[0];

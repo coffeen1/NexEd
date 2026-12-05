@@ -89,6 +89,14 @@ import {
   type PublicPipeline,
 } from "./curriculum-pipeline";
 
+import { StudyGuideSchema, type ClassAssessment, type ClassInfo, type ClassMaterial, type ClassMaterials, type SavedStudyGuide } from "../class/types";
+import { STUDY_GUIDE_SYSTEM, studyGuideUser } from "../class/prompts";
+import { chunkMaterials, classBrief, dayDiff, groundingFor, mergedAssessments, unitAssessments, unitQuery, unitsFor, upcoming, type Chunk } from "../class/grounding";
+
+/** Class courses keep their material and study guide in the course folder. */
+export const CLASS_MATERIALS_DOC = "class/materials";
+export const CLASS_GUIDE_DOC = "class/guide";
+
 /** Saved state of the curriculum pipeline, in the course's memory folder. */
 export const PIPELINE_DOC = "plan-pipeline";
 import {
@@ -227,7 +235,7 @@ export class NexEd {
    * and stay inside serverless time limits.
    */
   async buildCurriculum(learnerId: string, courseId: string): Promise<Curriculum> {
-    for (let i = 0; i <= PIPELINE_STAGES.length; i++) {
+    for (let i = 0; i <= PIPELINE_STAGES.length + 1; i++) {
       const r = await this.buildCurriculumStep(learnerId, courseId);
       if (r.curriculum) return r.curriculum;
     }
@@ -236,8 +244,8 @@ export class NexEd {
 
   /** Where curriculum planning is up to, for the progress view. */
   async planningStatus(learnerId: string, courseId: string) {
-    await this.mustCourse(learnerId, courseId);
-    return publicPipeline(await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC));
+    const course = await this.mustCourse(learnerId, courseId);
+    return publicPipeline(await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC), !!course.class);
   }
 
   /**
@@ -257,26 +265,31 @@ export class NexEd {
     const existing = await this.storage.getCurriculum(learnerId, courseId);
     const saved = await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC);
     if (existing && course.status !== "planning" && course.status !== "placement") return { pipeline: publicPipeline(saved), curriculum: existing };
+    if (course.class && !course.class.ready) throw new ConflictError("Finish adding your class material, then press Build my study plan.");
     const placement = (await this.storage.getPlacement(learnerId, courseId))?.results;
-    const state: PipelineState = saved ?? emptyPipeline();
+    const state: PipelineState = saved ?? emptyPipeline(!!course.class);
     const stage = nextStage(state);
     if (stage) {
       const startedAt = new Date().toISOString();
       const r = course.request;
       const onUsage = await this.meter(learnerId, courseId, "curriculum");
+      // Class courses plan against the class: its dates and the study guide.
+      const cls = course.class && stage !== "guide" ? `\n\n${await this.classPlanningBrief(learnerId, courseId, course.class)}` : "";
       try {
-        if (stage === "research") {
-          state.analysis = await this.llm.structured({ system: RESEARCH_SYSTEM, user: researchUser(r, placement), schema: DomainAnalysisSchema, effort: "max", onUsage });
+        if (stage === "guide") {
+          state.guide = await this.writeStudyGuide(learnerId, courseId, course.class!, onUsage);
+        } else if (stage === "research") {
+          state.analysis = await this.llm.structured({ system: RESEARCH_SYSTEM, user: researchUser(r, placement) + cls, schema: DomainAnalysisSchema, effort: "max", onUsage });
         } else if (stage === "map") {
-          state.graph = repairGraph(await this.llm.structured({ system: MAP_SYSTEM, user: mapUser(r, placement, state.analysis!), schema: KnowledgeGraphSchema, effort: "xhigh", onUsage }));
+          state.graph = repairGraph(await this.llm.structured({ system: MAP_SYSTEM, user: mapUser(r, placement, state.analysis!) + cls, schema: KnowledgeGraphSchema, effort: "xhigh", onUsage }));
         } else if (stage === "draft") {
-          const draft = await this.llm.structured({ system: CURRICULUM_SYSTEM, user: draftUser(r, placement, state.analysis!, state.graph!), schema: CurriculumSchema, effort: "high", onUsage });
+          const draft = await this.llm.structured({ system: CURRICULUM_SYSTEM, user: draftUser(r, placement, state.analysis!, state.graph!) + cls, schema: CurriculumSchema, effort: "high", onUsage });
           state.draft = repairCurriculum(draft).curriculum;
         } else if (stage === "critique") {
-          state.critique = await this.llm.structured({ system: CRITIQUE_SYSTEM, user: critiqueUser(r, state.analysis!, state.graph!, state.draft!), schema: CritiqueSchema, effort: "max", onUsage });
+          state.critique = await this.llm.structured({ system: CRITIQUE_SYSTEM, user: critiqueUser(r, state.analysis!, state.graph!, state.draft!) + cls, schema: CritiqueSchema, effort: "max", onUsage });
         } else {
           state.final = needsRefine(state.critique)
-            ? await this.llm.structured({ system: REFINE_SYSTEM, user: refineUser(r, placement, state.analysis!, state.graph!, state.draft!, state.critique!), schema: CurriculumSchema, effort: "high", onUsage })
+            ? await this.llm.structured({ system: REFINE_SYSTEM, user: refineUser(r, placement, state.analysis!, state.graph!, state.draft!, state.critique!) + cls, schema: CurriculumSchema, effort: "high", onUsage })
             : state.draft;
         }
       } catch (e) {
@@ -304,6 +317,223 @@ export class NexEd {
     return { pipeline: publicPipeline(state), curriculum };
   }
 
+  // ---------- Study for my class (src/class) ----------
+
+  private async classDocs(learnerId: string, courseId: string): Promise<ClassMaterials> {
+    return (await this.storage.getDoc<ClassMaterials>(learnerId, courseId, CLASS_MATERIALS_DOC)) ?? { materials: [], assessments: [] };
+  }
+
+  private async studyGuide(learnerId: string, courseId: string): Promise<SavedStudyGuide | null> {
+    return this.storage.getDoc<SavedStudyGuide>(learnerId, courseId, CLASS_GUIDE_DOC);
+  }
+
+  private chunkCache = new Map<string, { key: string; chunks: Chunk[] }>();
+
+  private classChunks(learnerId: string, courseId: string, materials: ClassMaterial[]): Chunk[] {
+    const id = `${learnerId}/${courseId}`;
+    const key = materials.map((m) => `${m.id}:${m.text.length}`).join(",");
+    const hit = this.chunkCache.get(id);
+    if (hit?.key === key) return hit.chunks;
+    const chunks = chunkMaterials(materials);
+    this.chunkCache.set(id, { key, chunks });
+    return chunks;
+  }
+
+  /** Every known assessment (imported, added, or found in the syllabus by the study guide) and the upcoming ones. */
+  async classAssessments(learnerId: string, courseId: string, now = new Date()) {
+    const { assessments } = await this.classDocs(learnerId, courseId);
+    const all = mergedAssessments(assessments, await this.studyGuide(learnerId, courseId));
+    return { all, upcoming: upcoming(all, now) };
+  }
+
+  /** Days until the soonest upcoming assessment each unit prepares for. */
+  private async deadlines(learnerId: string, course: Course, curriculum: Curriculum): Promise<Record<string, number> | undefined> {
+    if (!course.class) return undefined;
+    const out: Record<string, number> = {};
+    for (const a of (await this.classAssessments(learnerId, course.id)).upcoming)
+      for (const u of unitsFor(curriculum, a.id)) {
+        const d = dayDiff(a.dueAt!);
+        if (out[u.id] === undefined || d < out[u.id]) out[u.id] = d;
+      }
+    // A prerequisite is as urgent as the most urgent unit that needs it.
+    const units = allUnits(curriculum);
+    for (let changed = true, rounds = 0; changed && rounds < units.length; rounds++) {
+      changed = false;
+      for (const u of units)
+        for (const p of u.prerequisites)
+          if (out[u.id] !== undefined && (out[p] === undefined || out[u.id] < out[p])) {
+            out[p] = out[u.id];
+            changed = true;
+          }
+    }
+    return out;
+  }
+
+  private async classPlanningBrief(learnerId: string, courseId: string, info: ClassInfo): Promise<string> {
+    const { assessments } = await this.classDocs(learnerId, courseId);
+    const guide = await this.studyGuide(learnerId, courseId);
+    return classBrief(info, mergedAssessments(assessments, guide), guide);
+  }
+
+  /** Relevant class passages for a prompt; empty for ordinary courses. */
+  private async classGrounding(learnerId: string, courseId: string, query: string, unit?: Unit): Promise<string> {
+    const course = await this.mustCourse(learnerId, courseId);
+    if (!course.class) return "";
+    const { materials, assessments } = await this.classDocs(learnerId, courseId);
+    const guide = await this.studyGuide(learnerId, courseId);
+    const all = mergedAssessments(assessments, guide);
+    return groundingFor({
+      info: course.class,
+      query,
+      chunks: this.classChunks(learnerId, courseId, materials),
+      guide,
+      assessments: all,
+      forAssessments: unit ? unitAssessments(unit, all) : undefined,
+    });
+  }
+
+  private async writeStudyGuide(learnerId: string, courseId: string, info: ClassInfo, onUsage: UsageSink) {
+    const { materials, assessments } = await this.classDocs(learnerId, courseId);
+    if (!materials.some((m) => m.text.trim())) throw new ConflictError("There's no readable class material yet. Add some files, pages or notes first.");
+    const guide = await this.llm.structured({ system: STUDY_GUIDE_SYSTEM, user: studyGuideUser(info, materials, assessments), schema: StudyGuideSchema, effort: "high", onUsage });
+    await this.storage.saveDoc(learnerId, courseId, CLASS_GUIDE_DOC, { ...guide, createdAt: new Date().toISOString() } satisfies SavedStudyGuide);
+    return guide;
+  }
+
+  /**
+   * Start a class course from imported or uploaded material. Planning waits
+   * until the learner has added anything else and confirmed the dates.
+   */
+  async createClassCourse(
+    learnerId: string,
+    input: { info: Omit<ClassInfo, "ready" | "importedAt">; materials: ClassMaterial[]; assessments: ClassAssessment[]; hoursPerWeek: number; demo?: boolean },
+  ): Promise<Course> {
+    const now = new Date().toISOString();
+    const name = input.info.name.slice(0, 200);
+    const course: Course = {
+      id: shortId(),
+      learnerId,
+      request: {
+        topic: name.length >= 2 ? name : `Class: ${name}`,
+        currentLevel: "beginner",
+        targetLevel: "advanced",
+        hoursPerWeek: input.hoursPerWeek,
+        goal: `Do well on the quizzes and exams in my class, ${name}.`,
+        background: "",
+      },
+      status: "planning",
+      class: { ...input.info, name, importedAt: now, ready: false },
+      ...(input.demo ? { demo: true } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.storage.saveDoc(learnerId, course.id, CLASS_MATERIALS_DOC, { materials: input.materials, assessments: input.assessments } satisfies ClassMaterials);
+    await this.storage.saveCourse(course);
+    return course;
+  }
+
+  /** The class page: material (without full text), dates, and the study guide. */
+  async classView(learnerId: string, courseId: string) {
+    const course = await this.mustCourse(learnerId, courseId);
+    if (!course.class) throw new NotFoundError("This course isn't linked to a class.");
+    const { materials, assessments } = await this.classDocs(learnerId, courseId);
+    const guide = await this.studyGuide(learnerId, courseId);
+    return {
+      course,
+      info: course.class,
+      materials: materials.map(({ text, ...m }) => ({ ...m, chars: text.length, preview: text.slice(0, 280) })),
+      assessments,
+      merged: mergedAssessments(assessments, guide),
+      guide,
+      planned: !!(await this.storage.getCurriculum(learnerId, courseId)),
+    };
+  }
+
+  addClassMaterials(learnerId: string, courseId: string, items: ClassMaterial[]) {
+    return this.withLock(`${learnerId}/${courseId}/class`, async () => {
+      const docs = await this.classDocs(learnerId, courseId);
+      docs.materials.push(...items);
+      await this.storage.saveDoc(learnerId, courseId, CLASS_MATERIALS_DOC, docs);
+      return docs.materials.length;
+    });
+  }
+
+  removeClassMaterial(learnerId: string, courseId: string, materialId: string) {
+    return this.withLock(`${learnerId}/${courseId}/class`, async () => {
+      const docs = await this.classDocs(learnerId, courseId);
+      docs.materials = docs.materials.filter((m) => m.id !== materialId);
+      await this.storage.saveDoc(learnerId, courseId, CLASS_MATERIALS_DOC, docs);
+    });
+  }
+
+  /** The learner's corrected list of quizzes, exams and dates. */
+  saveClassAssessments(learnerId: string, courseId: string, assessments: ClassAssessment[]) {
+    return this.withLock(`${learnerId}/${courseId}/class`, async () => {
+      const docs = await this.classDocs(learnerId, courseId);
+      docs.assessments = assessments;
+      await this.storage.saveDoc(learnerId, courseId, CLASS_MATERIALS_DOC, docs);
+    });
+  }
+
+  /** Replace what came from Canvas with a fresh import, keeping the learner's uploads, notes and edits. */
+  replaceCanvasImport(learnerId: string, courseId: string, fresh: ClassMaterials) {
+    return this.withLock(`${learnerId}/${courseId}/class`, async () => {
+      const docs = await this.classDocs(learnerId, courseId);
+      const mine = docs.materials.filter((m) => !m.source?.startsWith("Canvas"));
+      const edited = docs.assessments.filter((a) => a.origin !== "canvas");
+      const assessments = [...fresh.assessments.filter((a) => !edited.some((e) => e.id === a.id)), ...edited];
+      await this.storage.saveDoc(learnerId, courseId, CLASS_MATERIALS_DOC, { materials: [...fresh.materials, ...mine], assessments } satisfies ClassMaterials);
+      const course = await this.mustCourse(learnerId, courseId);
+      await this.storage.saveCourse({ ...course, class: { ...course.class!, importedAt: new Date().toISOString() }, updatedAt: new Date().toISOString() });
+      return { materials: fresh.materials.length + mine.length, assessments: assessments.length };
+    });
+  }
+
+  /** Material is in and dates are checked: let planning (study guide → curriculum) start. */
+  setClassReady(learnerId: string, courseId: string) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const course = await this.mustCourse(learnerId, courseId);
+      if (!course.class) throw new NotFoundError("This course isn't linked to a class.");
+      const { materials } = await this.classDocs(learnerId, courseId);
+      if (!materials.some((m) => m.text.trim())) throw new ConflictError("Add at least one file, page or note NexEd can read first.");
+      await this.storage.saveCourse({ ...course, class: { ...course.class, ready: true }, updatedAt: new Date().toISOString() });
+    });
+  }
+
+  /** Re-read all class material and rewrite the study guide (after new material or dates). The plan keeps its units. */
+  rewriteStudyGuide(learnerId: string, courseId: string) {
+    return this.withLock(`${learnerId}/${courseId}/class`, async () => {
+      const course = await this.mustCourse(learnerId, courseId);
+      if (!course.class) throw new NotFoundError("This course isn't linked to a class.");
+      return this.writeStudyGuide(learnerId, courseId, course.class, await this.meter(learnerId, courseId, "curriculum"));
+    });
+  }
+
+  /** Dashboard card: upcoming quizzes and exams, how ready the learner is for each, and the guide. */
+  private async examPrep(learnerId: string, courseId: string, curriculum: Curriculum, progress: Progress) {
+    const guide = await this.studyGuide(learnerId, courseId);
+    const { all, upcoming: next } = await this.classAssessments(learnerId, courseId);
+    const assessments = next.slice(0, 6).map((a) => {
+      const units = unitsFor(curriculum, a.id);
+      const objectives = units.flatMap((u) => u.objectives);
+      const held = objectives.filter((o) => (progress.objectives[o.id]?.mastery ?? 0) >= HELD).length;
+      const g = guide?.assessments.find((x) => x.id === a.id || x.title.toLowerCase() === a.title.toLowerCase());
+      return {
+        id: a.id,
+        title: a.title,
+        kind: a.kind,
+        dueAt: a.dueAt,
+        daysLeft: a.dueAt ? dayDiff(a.dueAt) : null,
+        format: g?.format || null,
+        topics: (g?.covers ?? []).map((id) => guide?.topics.find((t) => t.id === id)?.name).filter((x): x is string => !!x),
+        units: units.map((u) => ({ id: u.id, title: u.title, status: progress.units[u.id]?.status ?? "not_started" })),
+        readiness: objectives.length ? held / objectives.length : null,
+        practiceAvailable: pickPractice({ ...curriculum, modules: [{ ...curriculum.modules[0], units }] }, progress).length > 0,
+      };
+    });
+    return { assessments, past: all.filter((a) => a.dueAt && dayDiff(a.dueAt) < 0).length, guide };
+  }
+
   async listCourses(learnerId: string) {
     const courses = await this.storage.listCourses(learnerId);
     return Promise.all(
@@ -315,7 +545,8 @@ export class NexEd {
           title: curriculum?.title ?? course.request.topic,
           stats: curriculum && progress ? courseStats(curriculum, progress) : null,
           reviewsDue: curriculum && progress ? dueReviews(curriculum, progress).length : 0,
-          nextUnit: curriculum && progress ? (nextUnit(curriculum, progress)?.title ?? null) : null,
+          nextUnit: curriculum && progress ? (nextUnit(curriculum, progress, await this.deadlines(learnerId, course, curriculum))?.title ?? null) : null,
+          nextAssessment: course.class ? ((await this.classAssessments(learnerId, course.id)).upcoming[0] ?? null) : null,
         };
       }),
     );
@@ -334,7 +565,7 @@ export class NexEd {
     const plan =
       curriculum && progress
         ? {
-            next: nextUnit(curriculum, progress)?.id ?? null,
+            next: nextUnit(curriculum, progress, await this.deadlines(learnerId, course, curriculum))?.id ?? null,
             practiceAvailable: pickPractice(curriculum, progress).length > 0,
             projects: curriculum.modules
               .filter((m) => m.project)
@@ -348,11 +579,12 @@ export class NexEd {
           }
         : null;
     const profile = curriculum ? await this.storage.getProfile(learnerId, courseId) : "";
-    const planning = publicPipeline(await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC));
-    return { course, curriculum, progress, placement: safePlacement, plan, profile, planning };
+    const planning = publicPipeline(await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC), !!course.class);
+    const studyGuide = course.class && curriculum && progress ? await this.examPrep(learnerId, courseId, curriculum, progress) : null;
+    return { course, curriculum, progress, placement: safePlacement, plan, profile, planning, studyGuide };
   }
 
-  async startSession(learnerId: string, courseId: string, unitId: string, kind: SessionKind): Promise<Session> {
+  async startSession(learnerId: string, courseId: string, unitId: string, kind: SessionKind, opts: { assessmentId?: string } = {}): Promise<Session> {
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const progress = await this.storage.getProgress(learnerId, courseId);
     if (kind === "practice") unitId = PRACTICE_UNIT_ID;
@@ -363,15 +595,21 @@ export class NexEd {
     const unit = mixed || kind === "project" ? null : findUnit(curriculum, unitId);
     if ((!mixed && kind !== "project" && !unit) || !progress) throw new NotFoundError("Unit not found");
     // Resume an unfinished session on the same unit instead of starting over.
+    // Exam prep: practice only what one quiz or exam covers (class courses).
+    const focusUnits = kind === "practice" && opts.assessmentId ? unitsFor(curriculum, opts.assessmentId) : null;
     const open = (await this.storage.listSessions(learnerId, courseId)).filter((s) => !s.endedAt && s.unitId === unitId && s.kind === kind).pop();
-    if (open && Date.now() - lastActivity(open) < STALE_MS) return publicSession(open);
+    const openFits = !focusUnits || (open && open.objectiveIds.every((id) => focusUnits.some((u) => u.objectives.some((o) => o.id === id))));
+    if (open && openFits && Date.now() - lastActivity(open) < STALE_MS) return publicSession(open);
     let objectiveIds = unit
       ? unit.objectives.map((o) => o.id)
       : module
         ? module.units.flatMap((u) => u.objectives.map((o) => o.id))
         : kind === "drill"
           ? pickDrill(curriculum, progress)
-          : pickPractice(curriculum, progress);
+          : focusUnits
+            ? pickPractice({ ...curriculum, modules: [{ ...curriculum.modules[0], units: focusUnits }] }, progress)
+            : pickPractice(curriculum, progress);
+    if (focusUnits && objectiveIds.length === 0) throw new NotFoundError("Start at least one unit for this assessment, then practise for it.");
     if (kind === "practice" && objectiveIds.length === 0) throw new NotFoundError("Finish at least one unit before practising.");
     if (kind === "drill" && objectiveIds.length === 0) throw new NotFoundError("No weak spots right now. Nice work.");
     if (kind === "review") {
@@ -441,7 +679,7 @@ export class NexEd {
     try {
       const draft = await this.llm.structured({
         system: LESSON_PLAN_SYSTEM,
-        user: lessonPlanUser(request, unit, wanted),
+        user: lessonPlanUser(request, unit, wanted) + (await this.classGrounding(learnerId, courseId, unitQuery(unit), unit)),
         schema: LessonPlanSchema,
         effort: "medium",
         onUsage: await this.meter(learnerId, courseId, "lesson-plan"),
@@ -501,7 +739,7 @@ export class NexEd {
       const plan = await this.ensureLessonPlan(learnerId, courseId, request, unit);
       const raw = await this.llm.structured({
         system: LESSON_SYSTEM,
-        user: lessonUser(request, unit, plan ? lessonPlanBrief(plan, unit.objectives.map((o) => o.id)) : null),
+        user: lessonUser(request, unit, plan ? lessonPlanBrief(plan, unit.objectives.map((o) => o.id)) : null) + (await this.classGrounding(learnerId, courseId, unitQuery(unit), unit)),
         schema: LessonSchema,
         effort: "medium",
         onUsage: await this.meter(learnerId, courseId, "lesson"),
@@ -693,7 +931,7 @@ export class NexEd {
     const curriculum = await this.mustCurriculum(learnerId, courseId);
     const unit = findUnit(curriculum, unitId);
     if (!unit) throw new NotFoundError("Unit not found");
-    const raw = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit), schema: UnitCheckSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "check") });
+    const raw = await this.llm.structured({ system: CHECK_SYSTEM, user: checkUser(course.request, unit) + (await this.classGrounding(learnerId, courseId, unitQuery(unit), unit)), schema: UnitCheckSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "check") });
     const check = { questions: await this.checkedItems(learnerId, courseId, course.request.topic, raw.questions, unit.objectives.length) };
     await this.storage.saveDoc(learnerId, courseId, `checks/${unitId}`, check);
     // Answer keys stay on the server.
@@ -728,7 +966,7 @@ Score ${Math.round(result.score * 100)}%: ${result.passed ? "passed, unit skippe
       const progress = (await this.storage.getProgress(learnerId, courseId))!;
       const revised = await this.llm.structured({
         system: REVISE_SYSTEM,
-        user: reviseUser(course.request, curriculum, progressSummary(curriculum, progress), feedback),
+        user: reviseUser(course.request, curriculum, progressSummary(curriculum, progress), feedback) + (course.class ? `\n\n${await this.classPlanningBrief(learnerId, courseId, course.class)}` : ""),
         schema: CurriculumSchema,
         effort: "high",
         onUsage: await this.meter(learnerId, courseId, "revision"),
@@ -845,8 +1083,13 @@ ${revised.strategy}`);
       timeSensitive: sessionTimeSensitive(curriculum, session),
       daysAway: daysSinceLastSession(await this.storage.listSessions(learnerId, courseId), session.id, new Date(session.startedAt)),
     });
+    // Class courses: the passages of class material on this session's objectives.
+    const sessionObjectives = allUnits(curriculum).flatMap((u) => u.objectives).filter((o) => session.objectiveIds.includes(o.id));
+    const grounding = course.class
+      ? await this.classGrounding(learnerId, courseId, `${unit.title} ${sessionObjectives.map((o) => o.text).join(" ")}`, session.kind === "learn" || session.kind === "review" ? unit : undefined)
+      : "";
     // The first user message carries the course state; the conversation follows.
-    const messages = [{ role: "user" as const, content: context }, ...session.turns.map((t) => ({ role: t.role, content: t.content }))];
+    const messages = [{ role: "user" as const, content: context + grounding }, ...session.turns.map((t) => ({ role: t.role, content: t.content }))];
     // The API requires alternating roles; merge the context with the first learner turn if needed.
     const merged = mergeConsecutive(messages);
 

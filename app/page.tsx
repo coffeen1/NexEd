@@ -12,6 +12,7 @@ type Row = {
   stats: { percent: number; unitsDone: number; unitsTotal: number } | null;
   reviewsDue: number;
   nextUnit: string | null;
+  nextAssessment?: { title: string; dueAt: string | null } | null;
 };
 
 export default function Home() {
@@ -33,9 +34,12 @@ export default function Home() {
         Tell NexEd what you want to learn, your level now and the level you want. It checks what you already know, plans the shortest path, and tutors you
         through it while keeping a memory of your progress.
       </p>
-      <p>
+      <p style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
         <Link href="/new" className="btn">
           Start a new course
+        </Link>
+        <Link href="/class/new" className="btn btn-ghost" title="Pull your class material from Canvas or upload it, and get a study plan for your quizzes and exams">
+          Study for a class
         </Link>
       </p>
       {error && <p className="error">{error}</p>}
@@ -49,8 +53,9 @@ export default function Home() {
                 <h3>{r.title}</h3>
                 {r.course.demo && <span className="pill warn" title="Made in demo mode with sample content, not a real course for this topic">Demo content</span>}
                 <p className="muted small">
-                  {levelShort(r.course.request.currentLevel)} → {levelShort(r.course.request.targetLevel)}
+                  {r.course.class ? "Class study plan" : <>{levelShort(r.course.request.currentLevel)} → {levelShort(r.course.request.targetLevel)}</>}
                 </p>
+                {r.nextAssessment && <span className="pill warn">{r.nextAssessment.title}{r.nextAssessment.dueAt ? ` · ${r.nextAssessment.dueAt.slice(0, 10)}` : ""}</span>}
                 {r.stats ? (
                   <>
                     <div className="bar">
@@ -63,7 +68,7 @@ export default function Home() {
                     {r.nextUnit && <p className="small" style={{ margin: "6px 0 0" }}>Next: {r.nextUnit}</p>}
                   </>
                 ) : (
-                  <span className="pill">{r.course.status === "placement" ? "Placement quiz" : "Planning"}</span>
+                  <span className="pill">{r.course.status === "placement" ? "Placement quiz" : r.course.class && !r.course.class.ready ? "Adding class material" : "Planning"}</span>
                 )}
               </Link>
             ))}

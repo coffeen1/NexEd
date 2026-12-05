@@ -23,7 +23,7 @@ export function AIStatusBanner() {
       <span>
         {status.demo ? (
           <>
-            <strong>Demo mode.</strong> No AI is connected, so every course shows the same sample real-estate content, whatever topic you enter. Restart without{" "}
+            <strong>Demo mode.</strong> No AI is connected, so every course shows the same sample content (a real-estate course, or the sample finance class), whatever you enter. Restart without{" "}
             <code>NEXED_FAKE_LLM=1</code> and connect an AI account to get real courses.
           </>
         ) : (

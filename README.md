@@ -46,6 +46,14 @@ npm run typecheck
 npm run build
 ```
 
+## Study for a class (Canvas)
+
+Click **Study for a class** on the home page. NexEd pulls a course from Canvas (syllabus, modules, pages, slides and files read as text, assignment and quiz instructions with due dates, exam dates from the calendar, announcements), and you can add your own PDFs, PowerPoint or Word files, links and notes. It then writes a study guide that matches each quiz and exam to the topics it covers, plans units around those dates (soonest test first), and grounds every lesson, check and tutor session in the passages of your class material on that topic, in your instructor's notation. The dashboard shows what's coming up, how ready you are for each test, and a "Practice for the exam" button that drills only that test's material.
+
+To connect Canvas, use your school's Canvas address and a personal access token: in Canvas, **Account → Settings → Approved Integrations → + New Access Token**. The token is stored only in your data folder (`settings/provider.json`), sent only to your school's Canvas, and only used to read. No school admin approval is needed. Some schools turn student tokens off; then use **Start from your own files** instead. The hosted demo never accepts tokens and offers a sample finance class instead.
+
+Code: `src/class/` (Canvas client, text extraction, retrieval and prompts), class routes under `app/api/classes`, `app/api/canvas` and `app/api/courses/[courseId]/class`.
+
 ## The memory folder
 
 Every course is a folder of plain files you can open, back up or edit:

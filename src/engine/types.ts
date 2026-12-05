@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { StrategyChoice } from "./strategy";
+import type { ClassInfo } from "../class/types";
 
 /**
  * Core NexEd data model. Everything in a learner's "memory folder" is one of
@@ -99,6 +100,10 @@ export const CurriculumSchema = z.object({
             .boolean()
             .optional()
             .describe("True if this unit depends on facts that change over time or by place: tax rules, laws, software versions, prices, clinical guidelines"),
+          assessments: z
+            .array(z.string())
+            .optional()
+            .describe("Class courses only: ids of the class quizzes and exams this unit prepares for. Omit for other courses."),
           alreadyKnown: z
             .boolean()
             .describe("True if placement shows the learner already holds this; it will be offered as a quick review only"),
@@ -157,6 +162,8 @@ export type Course = {
   archived?: boolean;
   /** Made by the offline demo model: sample content, not a real course for this topic. */
   demo?: boolean;
+  /** "Study for my class" mode: the class this course is for (src/class). */
+  class?: ClassInfo;
   createdAt: string;
   updatedAt: string;
 };
