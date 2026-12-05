@@ -158,14 +158,17 @@ function placePage(items: { k: number; b: Beat }[], into: Map<string, Placed>) {
   const area = BOTTOM - TOP;
   const nodeBand = nodes.length ? (nodes.length > 4 ? 210 : 130) : 0;
   const lineRoom = area - nodeBand - (nodes.length ? 20 : 0);
-  const want = lines.reduce((s, x) => s + (x.b.action === "formula" ? 76 : 60), 0);
+  const lineH = (b: Beat) => (b.action === "formula" ? 92 : 72);
+  const want = lines.reduce((s, x) => s + lineH(x.b), 0);
   const squeeze = want > lineRoom ? lineRoom / want : 1;
-  let y = TOP;
+  // A short list sits a little above the middle of the board rather than hugging the top.
+  let y = TOP + (nodes.length ? 0 : Math.max(0, (lineRoom - want * squeeze) * 0.4));
   for (const { k, b } of lines) {
     const formula = b.action === "formula";
-    const size = (formula ? 40 : 31) * Math.max(0.7, squeeze);
-    const h = (formula ? 76 : 60) * squeeze;
-    const w = Math.min(BOARD_W - LEFT - 60, textWidth(b.text, size) + (formula ? 30 : 10));
+    const room = BOARD_W - LEFT - 40;
+    const size = Math.min((formula ? 50 : 38) * Math.max(0.62, squeeze), room / Math.max(1, b.text.length * 0.56));
+    const h = lineH(b) * squeeze;
+    const w = Math.min(BOARD_W - LEFT - 20, textWidth(b.text, size) + (formula ? 30 : 10));
     into.set(b.id, { beat: k, id: b.id, kind: formula ? "formula" : "write", text: b.text, box: { x: LEFT, y: y + (h - size * 1.25) / 2, w, h: size * 1.25 }, color: formula ? "#ffffff" : "#e8ecff" });
     y += h;
   }
@@ -174,8 +177,8 @@ function placePage(items: { k: number; b: Beat }[], into: Map<string, Placed>) {
   const bandTop = lines.length ? Math.max(y + 20, BOTTOM - nodeBand) : TOP + (area - nodeBand) / 2;
   const rowH = nodeBand / rows.length;
   rows.forEach((row, r) => {
-    const gap = 70;
-    const w = Math.min(230, (BOARD_W - 2 * LEFT - gap * (row.length - 1)) / row.length);
+    const gap = row.length <= 3 ? 150 : 70; // room for an arrow and its label between boxes
+    const w = Math.min(280, (BOARD_W - 2 * LEFT - gap * (row.length - 1)) / row.length);
     const h = Math.min(86, rowH - 22);
     const span = row.length * w + (row.length - 1) * gap;
     const x0 = (BOARD_W - span) / 2;

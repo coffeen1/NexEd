@@ -122,7 +122,7 @@ export function Board({ scene, offset, speaking, started }: { scene: Scene; offs
               <g key={e.id} className="board-node">
                 <rect x={e.box.x} y={e.box.y} width={e.box.w} height={e.box.h} rx={14} fill={e.color} opacity={0.13 * clamp01(p * 1.6 - 0.6)} />
                 <path d={roughRect(e.box, seed)} pathLength={1} strokeDasharray={1} strokeDashoffset={1 - p} stroke={e.color} strokeWidth={3.5} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                <text x={e.box.x + e.box.w / 2} y={e.box.y + e.box.h / 2} textAnchor="middle" dominantBaseline="central" className="board-hand" fontSize={Math.min(30, (e.box.w / Math.max(6, e.text.length)) * 1.7)} fill="#f4f6ff" opacity={clamp01(p * 2 - 0.8)}>
+                <text x={e.box.x + e.box.w / 2} y={e.box.y + e.box.h / 2} textAnchor="middle" dominantBaseline="central" className="board-hand" fontSize={Math.min(32, (e.box.w / Math.max(6, e.text.length)) * 1.75)} fill="#f4f6ff" opacity={clamp01(p * 2 - 0.8)}>
                   {e.text}
                 </text>
               </g>
@@ -151,7 +151,7 @@ export function Board({ scene, offset, speaking, started }: { scene: Scene; offs
               <g key={k}>
                 <path d={`M${a.x},${a.y} Q${c.x},${c.y} ${z.x},${z.y}`} pathLength={1} strokeDasharray={1} strokeDashoffset={1 - p} stroke="#e8ecff" strokeWidth={3} fill="none" strokeLinecap="round" markerEnd={p > 0.92 ? `url(#${uid}-arrow)` : undefined} />
                 {b.text && (
-                  <text x={c.x} y={c.y - 14} textAnchor="middle" className="board-hand" fontSize={24} fill="#ffd27e" opacity={clamp01(p * 2 - 1)}>
+                  <text x={c.x} y={Math.abs(z.x - a.x) > Math.abs(z.y - a.y) ? Math.min(from.box.y, to.box.y) - 14 : c.y} textAnchor="middle" className="board-hand" fontSize={24} fill="#ffd27e" opacity={clamp01(p * 2 - 1)}>
                     {b.text}
                   </text>
                 )}
