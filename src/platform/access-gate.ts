@@ -6,6 +6,9 @@
  * The browser keeps an HMAC of the password in an httpOnly cookie, never the
  * password itself, so changing the password signs everyone out. Uses Web
  * Crypto only, so it runs in the proxy.
+ *
+ * Exception: a hosted demo (NEXED_FAKE_LLM=1, canned content, no AI cost) may
+ * run without a password, so UI prototypes can be shared by link.
  */
 import { isHosted } from "./hosting";
 
@@ -14,10 +17,19 @@ export const ACCESS_COOKIE_MAX_AGE = 60 * 60 * 24 * 30;
 
 export type GateState = "open" | "locked" | "misconfigured";
 
-export function gateState(env: { password?: string; hosted: boolean } = { password: process.env.NEXED_ACCESS_PASSWORD, hosted: isHosted() }): GateState {
+export function gateState(
+  env: { password?: string; hosted: boolean; demo?: boolean } = {
+    password: process.env.NEXED_ACCESS_PASSWORD,
+    hosted: isHosted(),
+    demo: process.env.NEXED_FAKE_LLM === "1",
+  },
+): GateState {
   if (env.password) return "locked";
-  return env.hosted ? "misconfigured" : "open";
+  return env.hosted && !env.demo ? "misconfigured" : "open";
 }
+
+/** A hosted install that anyone with the link can use (an open demo). Real AI keys must not be saved there. */
+export const isOpenToPublic = () => isHosted() && !process.env.NEXED_ACCESS_PASSWORD;
 
 async function hmacHex(key: string, message: string): Promise<string> {
   const enc = new TextEncoder();

@@ -104,7 +104,7 @@ test("repair rejects an empty curriculum", () => {
 
 test("errors map to actionable messages", () => {
   assert.equal(describeError(new ConflictError("busy")).status, 409);
-  assert.match(describeError(new Error("Could not resolve authentication method. Expected one of apiKey")).message, /ANTHROPIC_API_KEY/);
+  assert.match(describeError(new Error("Could not resolve authentication method. Expected one of apiKey")).message, /AI account page/);
 });
 
 test("full loop writes the memory folder", async () => {

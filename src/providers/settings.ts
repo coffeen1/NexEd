@@ -22,12 +22,19 @@ export type ChatGPTConnection = {
 
 export type ProviderName = "anthropic" | "chatgpt";
 
+/** A Claude API key pasted on the AI account page. A server ANTHROPIC_API_KEY takes priority. */
+export type AnthropicConnection = { apiKey: string; addedAt: string };
+
 export type ProviderSettings = {
   provider: ProviderName;
   chatgpt: ChatGPTConnection | null;
+  anthropic?: AnthropicConnection | null;
 };
 
-export const DEFAULT_SETTINGS: ProviderSettings = { provider: "anthropic", chatgpt: null };
+export const DEFAULT_SETTINGS: ProviderSettings = { provider: "anthropic", chatgpt: null, anthropic: null };
+
+/** Show only enough of a key to recognise it. */
+export const maskKey = (key: string) => (key.length > 12 ? `${key.slice(0, 7)}…${key.slice(-4)}` : "…");
 
 export class SettingsStore {
   private cache: ProviderSettings | null = null;

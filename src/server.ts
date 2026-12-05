@@ -2,7 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { loadConfig } from "@anthropic-ai/sdk/core/credentials";
 import path from "node:path";
 import { FakeLLM } from "./engine/fake-llm";
-import { AnthropicLLM, type LLM } from "./engine/llm";
+import type { LLM } from "./engine/llm";
+import { KeyedAnthropicLLM } from "./providers/anthropic-key";
 import { ConflictError, NexEd, NotFoundError } from "./engine/service";
 import { BlobDocStore, hasBlobStore } from "./storage/blob-doc-store";
 import { FsDocStore, type DocStore } from "./storage/doc-store";
@@ -45,8 +46,8 @@ export function providers(): Providers {
 export function app(): NexEd {
   if (!g.__nexed) {
     const storage = new FolderStorage(docStore());
-    const anthropic: LLM = isDemoMode() ? new FakeLLM() : new AnthropicLLM();
     const { settings, tokens } = providers();
+    const anthropic: LLM = isDemoMode() ? new FakeLLM() : new KeyedAnthropicLLM(settings);
     // Hosted installs can't use plan sign-in without OpenAI's approval, so they stay on the API.
     const chatgpt: LLM = isChatGPTSignInAllowed() ? new ChatGPTLLM(tokens) : anthropic;
     g.__nexed = new NexEd(
@@ -62,9 +63,10 @@ export function app(): NexEd {
 
 export const isDemoMode = () => process.env.NEXED_FAKE_LLM === "1";
 
-/** An API key, auth token, or a Claude Console profile from `ant auth login`. */
+/** An API key (environment or pasted in the app), auth token, or a Claude Console profile from `ant auth login`. */
 export async function hasAnthropicCredentials(): Promise<boolean> {
   if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return true;
+  if ((await providers().settings.get()).anthropic?.apiKey) return true;
   try {
     return (await loadConfig()) !== null;
   } catch {
@@ -99,14 +101,14 @@ export function describeError(e: unknown): { status: number; message: string } {
   if (e instanceof ChatGPTAuthError) return { status: 401, message: e.message };
   if (e instanceof ChatGPTUsageLimitError) return { status: 429, message: e.message };
   if (e instanceof Anthropic.AuthenticationError)
-    return { status: 502, message: "NexEd can't reach the AI model: the API key is missing or invalid. Set ANTHROPIC_API_KEY in .env.local and restart." };
+    return { status: 502, message: "NexEd can't reach the AI model: the Claude API key is missing or invalid. Paste a new one on the AI account page." };
   if (e instanceof Anthropic.PermissionDeniedError) return { status: 502, message: "The API key doesn't have access to the configured model (NEXED_MODEL)." };
   if (e instanceof Anthropic.RateLimitError) return { status: 503, message: "The AI model is busy right now. Wait a minute and try again." };
   if (e instanceof Anthropic.APIConnectionError) return { status: 503, message: "Couldn't connect to the AI model. Check your internet connection and try again." };
   if (e instanceof Anthropic.InternalServerError) return { status: 503, message: "The AI model had a temporary problem. Please try again." };
   if (e instanceof Anthropic.APIError) return { status: 502, message: `The AI model returned an error (${e.status ?? "unknown"}).` };
   if (e instanceof Error && /Could not resolve authentication method|apiKey/i.test(e.message))
-    return { status: 502, message: "No API key found. Set ANTHROPIC_API_KEY in .env.local (or run `ant auth login`) and restart." };
+    return { status: 502, message: "No AI account connected. Open the AI account page to connect ChatGPT or paste a Claude API key." };
   return { status: 500, message: e instanceof Error ? e.message : "Unexpected error" };
 }
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isChatGPTSignInAllowed } from "@/src/providers/chatgpt-auth";
-import type { ProviderSettings } from "@/src/providers/settings";
+import { isOpenToPublic } from "@/src/platform/access-gate";
+import { maskKey, type ProviderSettings } from "@/src/providers/settings";
 import { aiStatus, errorResponse, hasAnthropicCredentials, isDemoMode, providers } from "@/src/server";
 
 /** Public view of the provider settings. Tokens never leave the server. */
@@ -11,6 +12,10 @@ async function view(s: ProviderSettings) {
     status: await aiStatus(),
     anthropic: {
       apiKeySet: await hasAnthropicCredentials(),
+      /** Where the key comes from: the server environment, one pasted in the app, or none. */
+      keySource: process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN ? "server" : s.anthropic?.apiKey ? "app" : (await hasAnthropicCredentials()) ? "server" : null,
+      savedKey: s.anthropic?.apiKey ? maskKey(s.anthropic.apiKey) : null,
+      canSaveKey: !isOpenToPublic(),
       model: process.env.NEXED_MODEL || "claude-opus-5-5",
       demoMode: isDemoMode(),
     },
