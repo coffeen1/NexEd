@@ -49,6 +49,20 @@ import {
   type StrategyState,
 } from "./strategy";
 import { currentRecall } from "./memory-model";
+import {
+  LESSON_SYSTEM,
+  LessonSchema,
+  checkFeedback,
+  emptyLessonProgress,
+  gradeLessonQuiz,
+  lessonResultBrief,
+  lessonUser,
+  publicLesson,
+  repairLesson,
+  type Lesson,
+  type LessonProgress,
+  type SelfRating,
+} from "./lesson";
 import { repairCurriculum } from "./validate";
 import {
   allUnits,
@@ -60,6 +74,7 @@ import {
   curriculumToMarkdown,
   dueReviews,
   findUnit,
+  HELD,
   gradePlacement,
   gradeUnitCheck,
   initialProgress,
@@ -69,6 +84,7 @@ import {
   pickPractice,
   pickWarmup,
   progressSummary,
+  scheduleObjective,
   sessionMinutes,
 } from "./scheduler";
 import {
@@ -353,6 +369,178 @@ export class NexEd {
     }
   }
 
+  // ---------- Lessons: read, watch, answer as you go, then a quiz ----------
+
+  /** The unit's lesson (written once, then cached) and the learner's progress through it. */
+  async lesson(learnerId: string, courseId: string, unitId: string) {
+    const course = await this.mustCourse(learnerId, courseId);
+    const curriculum = await this.mustCurriculum(learnerId, courseId);
+    const unit = findUnit(curriculum, unitId);
+    if (!unit) throw new NotFoundError("Unit not found");
+    const lesson = await this.ensureLesson(learnerId, courseId, course.request, unit);
+    const progress = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, `lesson-progress/${unitId}`)) ?? emptyLessonProgress();
+    // Feedback already earned stays visible when the learner comes back.
+    const feedback = Object.fromEntries(
+      lesson.sections.filter((s) => progress.checks[s.id]).map((s) => [s.id, checkFeedback(s)]),
+    );
+    return {
+      unit: { id: unit.id, title: unit.title, summary: unit.summary, estimatedMinutes: unit.estimatedMinutes, objectives: unit.objectives },
+      demo: !!course.demo,
+      lesson: publicLesson(lesson),
+      progress,
+      feedback,
+      takeaways: progress.recall ? lesson.takeaways : null,
+      quizFeedback: progress.quiz ? gradeLessonQuiz(lesson, progress.quiz.answers).feedback : null,
+    };
+  }
+
+  private async ensureLesson(learnerId: string, courseId: string, request: CourseRequest, unit: Unit): Promise<Lesson> {
+    const name = `lessons/${unit.id}`;
+    const existing = await this.storage.getDoc<Lesson>(learnerId, courseId, name);
+    if (existing) return existing;
+    return this.withLock(`${learnerId}/${courseId}/lesson/${unit.id}`, async () => {
+      const again = await this.storage.getDoc<Lesson>(learnerId, courseId, name);
+      if (again) return again;
+      // The lesson is built on the verified answer key so the two agree.
+      const plan = await this.ensureLessonPlan(learnerId, courseId, request, unit);
+      const raw = await this.llm.structured({
+        system: LESSON_SYSTEM,
+        user: lessonUser(request, unit, plan ? lessonPlanBrief(plan, unit.objectives.map((o) => o.id)) : null),
+        schema: LessonSchema,
+        effort: "medium",
+        onUsage: await this.meter(learnerId, courseId, "lesson"),
+      });
+      let lesson = repairLesson(raw, unit);
+      lesson = await this.gateLessonItems(learnerId, courseId, request.topic, lesson, unit);
+      lesson.createdAt = new Date().toISOString();
+      await this.storage.saveDoc(learnerId, courseId, name, lesson);
+      return lesson;
+    });
+  }
+
+  /**
+   * Run the lesson's multiple-choice items through the same quality gate as
+   * quizzes (independent solve, cue checks, shuffled positions). A section check
+   * that fails becomes an explain-in-your-own-words check instead of vanishing.
+   */
+  private async gateLessonItems(learnerId: string, courseId: string, topic: string, lesson: Lesson, unit: Unit): Promise<Lesson> {
+    const checks = lesson.sections.filter((s) => s.check.kind === "choice").map((s) => ({ id: `check-${s.id}`, prompt: s.check.prompt, options: s.check.options, correctIndex: s.check.correctIndex }));
+    let verdicts: ItemCheck | null = null;
+    try {
+      verdicts = await this.llm.structured({ system: ITEM_CHECK_SYSTEM, user: itemCheckUser(topic, [...lesson.quiz, ...checks]), schema: ItemCheckSchema, effort: "medium", onUsage: await this.meter(learnerId, courseId, "check") });
+    } catch (e) {
+      console.warn(`[nexed] lesson item check failed for ${unit.id}; using unchecked items:`, e);
+    }
+    const seed = `${courseId}:${unit.id}:lesson`;
+    const quiz = finalizeItems(lesson.quiz, verdicts, unit.objectives.length, seed);
+    const gatedChecks = finalizeItems(checks, verdicts, checks.length, seed);
+    const dropped = [...quiz.dropped, ...gatedChecks.dropped];
+    if (dropped.length) console.warn(`[nexed] lesson ${unit.id}: dropped or converted ${dropped.length} item(s):`, dropped);
+    const byId = new Map(gatedChecks.items.map((c) => [c.id, c]));
+    const sections = lesson.sections.map((s) => {
+      if (s.check.kind !== "choice") return s;
+      const kept = byId.get(`check-${s.id}`);
+      if (kept) return { ...s, check: { ...s.check, options: kept.options, correctIndex: kept.correctIndex } };
+      return { ...s, check: { ...s.check, kind: "recall" as const, options: [], correctIndex: 0, keyPoints: s.check.keyPoints.length ? s.check.keyPoints : [s.check.explanation] } };
+    });
+    return { ...lesson, sections, quiz: quiz.items };
+  }
+
+  private async mustLesson(learnerId: string, courseId: string, unitId: string) {
+    const lesson = await this.storage.getDoc<Lesson>(learnerId, courseId, `lessons/${unitId}`);
+    if (!lesson) throw new NotFoundError("Open the lesson first");
+    return lesson;
+  }
+
+  /**
+   * Answer a section check. Multiple choice is graded here; an own-words answer
+   * gets the key points back, and the learner then rates their answer against them.
+   */
+  answerLessonCheck(learnerId: string, courseId: string, unitId: string, sectionId: string, answer: { choice?: number; text?: string; selfRating?: SelfRating }) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const lesson = await this.mustLesson(learnerId, courseId, unitId);
+      const section = lesson.sections.find((s) => s.id === sectionId);
+      if (!section) throw new NotFoundError("Section not found");
+      const name = `lesson-progress/${unitId}`;
+      const progress = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, name)) ?? emptyLessonProgress();
+      const prev = progress.checks[sectionId];
+      const at = new Date().toISOString();
+      if (section.check.kind === "choice") {
+        if (answer.choice == null) throw new Error("Pick an option");
+        // The first answer is the one that counts; later clicks only show feedback.
+        if (!prev) progress.checks[sectionId] = { choice: answer.choice, correct: answer.choice === section.check.correctIndex, at };
+      } else if (answer.selfRating) {
+        progress.checks[sectionId] = { ...(prev ?? { at }), selfRating: answer.selfRating };
+      } else {
+        if (!answer.text?.trim()) throw new Error("Write your answer first");
+        if (!prev) progress.checks[sectionId] = { text: answer.text.trim().slice(0, 4000), at };
+      }
+      await this.storage.saveDoc(learnerId, courseId, name, progress);
+      return { feedback: checkFeedback(section), answer: progress.checks[sectionId] };
+    });
+  }
+
+  /** Save the end-of-lesson free recall, then reveal the takeaways to compare against. */
+  saveLessonRecall(learnerId: string, courseId: string, unitId: string, text: string) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const lesson = await this.mustLesson(learnerId, courseId, unitId);
+      const name = `lesson-progress/${unitId}`;
+      const progress = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, name)) ?? emptyLessonProgress();
+      progress.recall = { text: text.trim().slice(0, 8000), at: new Date().toISOString() };
+      await this.storage.saveDoc(learnerId, courseId, name, progress);
+      return { takeaways: lesson.takeaways };
+    });
+  }
+
+  /**
+   * Grade the end-of-lesson quiz and nudge the learner model. A quiz minutes
+   * after reading measures short-term recognition, so it never completes a unit
+   * on its own: correct objectives rise to just under "held" and wait for the
+   * tutor's unaided transfer check; missed ones are marked for repair.
+   */
+  submitLessonQuiz(learnerId: string, courseId: string, unitId: string, answers: PlacementAnswer[]) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const unit = findUnit(curriculum, unitId);
+      if (!unit) throw new NotFoundError("Unit not found");
+      const lesson = await this.mustLesson(learnerId, courseId, unitId);
+      const name = `lesson-progress/${unitId}`;
+      const lp = (await this.storage.getDoc<LessonProgress>(learnerId, courseId, name)) ?? emptyLessonProgress();
+      const graded = gradeLessonQuiz(lesson, answers);
+      const firstTry = !lp.quiz;
+      lp.quiz = { score: graded.score, missed: graded.missed, answers: graded.answers, at: new Date().toISOString() };
+      await this.storage.saveDoc(learnerId, courseId, name, lp);
+
+      if (firstTry) {
+        const progress = (await this.storage.getProgress(learnerId, courseId))!;
+        const next: Progress = structuredClone(progress);
+        const now = new Date();
+        for (const id of graded.objectives) {
+          const prev = next.objectives[id] ?? { mastery: 0, lastReviewed: null, nextReview: null, intervalDays: 1 };
+          if (graded.missed.includes(id)) next.objectives[id] = scheduleObjective(prev, Math.min(prev.mastery || LESSON_MISSED, LESSON_MISSED), now);
+          else if (prev.mastery < HELD) next.objectives[id] = scheduleObjective(prev, Math.max(prev.mastery, LESSON_CORRECT), now);
+        }
+        if (next.units[unitId]?.status === "not_started") next.units[unitId].status = "in_progress";
+        next.updatedAt = now.toISOString();
+        await this.storage.saveProgress(learnerId, courseId, next);
+        await this.storage.appendJournal(
+          learnerId,
+          courseId,
+          `## ${now.toISOString().slice(0, 10)} · Lesson: ${unit.title}\n\nRead the lesson and answered ${Object.keys(lp.checks).length}/${lesson.sections.length} section checks. Quiz ${Math.round(graded.score * 100)}%.${graded.missed.length ? ` Missed: ${graded.missed.join(", ")}.` : ""}`,
+        );
+      }
+      return { score: graded.score, missed: graded.missed, missedText: unit.objectives.filter((o) => graded.missed.includes(o.id)).map((o) => o.text), answers: graded.answers, feedback: graded.feedback };
+    });
+  }
+
+  private async lessonResultFor(learnerId: string, courseId: string, curriculum: Curriculum, session: Session): Promise<string | null> {
+    if (session.kind !== "learn") return null;
+    const unit = findUnit(curriculum, session.unitId);
+    const lesson = await this.storage.getDoc<Lesson>(learnerId, courseId, `lessons/${session.unitId}`);
+    const progress = await this.storage.getDoc<LessonProgress>(learnerId, courseId, `lesson-progress/${session.unitId}`);
+    return unit && lesson && progress ? lessonResultBrief(lesson, progress, unit) : null;
+  }
+
   /** What the learner model and strategy policy know, for the memory page and debugging. */
   async learnerModel(learnerId: string, courseId: string) {
     await this.mustCourse(learnerId, courseId);
@@ -545,6 +733,7 @@ ${revised.strategy}`);
       warmup: objectiveTexts(curriculum, session.warmupObjectiveIds ?? []),
       project: session.kind === "project" ? curriculum.modules.find((m) => m.id === session.unitId)?.project : null,
       lessonPlan: await this.lessonPlanFor(learnerId, courseId, curriculum, session),
+      lessonResult: await this.lessonResultFor(learnerId, courseId, curriculum, session),
       strategy: session.strategy
         ? strategyBrief(session.strategy, evidenceSummary((await this.storage.getDoc<StrategyState>(learnerId, courseId, "strategy")) ?? emptyStrategyState()))
         : null,
@@ -784,6 +973,10 @@ export function projectAvailable(module: Curriculum["modules"][number], progress
 }
 
 /** Sessions idle this long are considered abandoned. */
+/** Mastery after the end-of-lesson quiz: below HELD so the tutor's transfer check still decides. */
+const LESSON_CORRECT = 0.6;
+const LESSON_MISSED = 0.3;
+
 export const STALE_MS = 2 * 60 * 60 * 1000;
 
 function lastActivity(s: Session): number {
