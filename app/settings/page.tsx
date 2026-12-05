@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 
 type Settings = {
   provider: "anthropic" | "chatgpt";
+  status: { ready: boolean; demo: boolean; problem: string | null };
   anthropic: { apiKeySet: boolean; model: string; demoMode: boolean };
   chatgpt: { allowed: boolean; connected: boolean; email: string | null; model: string | null; connectedAt: string | null };
 };
@@ -58,6 +59,15 @@ function SettingsPage() {
     <>
       <h1>AI account</h1>
       <p className="muted">Choose which AI account powers your tutor. You can switch at any time; your courses and memory stay the same.</p>
+      <p className={`notice ${s.status.ready && !s.status.demo ? "good" : ""}`}>
+        {s.status.demo
+          ? "Status: demo mode, no real AI connected."
+          : s.status.ready
+            ? `Status: ready, using ${s.provider === "chatgpt" ? "ChatGPT" : "the Anthropic API"}.`
+            : s.provider === "chatgpt"
+              ? `Status: not ready. ${s.status.problem ?? ""}`
+              : "Status: no AI connected yet. Connect ChatGPT or add an Anthropic API key below."}
+      </p>
       {params.get("connected") && !error && <p className="pill">ChatGPT connected{c.email ? ` as ${c.email}` : ""}.</p>}
       {error && <p className="error">{error}</p>}
 
@@ -112,15 +122,15 @@ function SettingsPage() {
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h3 style={{ margin: 0 }}>Anthropic API (Claude)</h3>
-          {s.provider === "anthropic" && <span className="pill" style={{ flex: "none", width: "auto" }}>In use</span>}
+          {s.provider === "anthropic" && (s.anthropic.apiKeySet || s.anthropic.demoMode) && <span className="pill" style={{ flex: "none", width: "auto" }}>In use</span>}
         </div>
         <p className="small muted">Model: {s.anthropic.model}. Billed per token to your Claude Console account.</p>
         <p className="small">
           {s.anthropic.demoMode
-            ? "Demo mode is on (NEXED_FAKE_LLM=1), so no real model is called."
+            ? "Demo mode is on (NEXED_FAKE_LLM=1): instead of Claude, a stand-in returns the same sample real-estate content for every course. Restart with plain `npm run dev` to turn it off."
             : s.anthropic.apiKeySet
-              ? "API key found."
-              : "No ANTHROPIC_API_KEY set. Run `ant auth login`, or add a key to .env.local, then restart."}
+              ? "Credentials found."
+              : "Not connected: no ANTHROPIC_API_KEY set. Add a key to .env.local (or run `ant auth login`), then restart NexEd."}
         </p>
         {s.provider !== "anthropic" && (
           <button className="btn" disabled={busy} onClick={() => save({ provider: "anthropic" })}>

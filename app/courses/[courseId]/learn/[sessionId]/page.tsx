@@ -44,6 +44,8 @@ export default function LearnPage() {
           setTurns((t) => {
             const copy = t.slice();
             const last = copy[copy.length - 1];
+            // The placeholder can be missing if the transcript was reloaded mid-stream; start a new tutor turn then.
+            if (last?.role !== "assistant") return [...copy, { role: "assistant" as const, content: text, at: now }];
             copy[copy.length - 1] = { ...last, content: last.content + text };
             return copy;
           });
@@ -59,7 +61,11 @@ export default function LearnPage() {
   );
 
   useEffect(() => {
+    // Ignore a response that arrives after this effect was cleaned up (React runs effects twice in development),
+    // otherwise it would wipe the tutor's opening message while it streams in.
+    let live = true;
     api<View>(base).then((v) => {
+      if (!live) return;
       const { session } = v;
       setView(v);
       setSession(session);
@@ -68,7 +74,10 @@ export default function LearnPage() {
         opened.current = true;
         send(null);
       }
-    }, (e) => setError(e.message));
+    }, (e) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
   }, [base, send]);
 
   useEffect(() => {
@@ -139,7 +148,7 @@ export default function LearnPage() {
             <p>{review.summary}</p>
             <ul className="small">
               {review.objectives.map((o) => (
-                <li key={o.id}>{o.id}: {Math.round(o.mastery * 100)}% · <span className="muted">{o.evidence}</span></li>
+                <li key={o.id}>{objectives.find((x) => x.id === o.id)?.text ?? o.id}: {Math.round(o.mastery * 100)}% · <span className="muted">{o.evidence}</span></li>
               ))}
             </ul>
             {review.misconceptions.length > 0 && <p className="small"><strong>To fix next time:</strong> {review.misconceptions.join("; ")}</p>}

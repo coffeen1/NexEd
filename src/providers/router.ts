@@ -12,9 +12,12 @@ export class ProviderRouter implements LLM {
   constructor(
     private readonly store: SettingsStore,
     private readonly providers: { anthropic: LLM; chatgpt: LLM },
+    /** Optional pre-flight check; throws (e.g. NoAIAccountError) when no account can answer. */
+    private readonly ensureReady?: () => Promise<void>,
   ) {}
 
   private async pick(): Promise<LLM> {
+    await this.ensureReady?.();
     const s = await this.store.get();
     return s.provider === "chatgpt" ? this.providers.chatgpt : this.providers.anthropic;
   }

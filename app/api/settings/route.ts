@@ -1,17 +1,18 @@
 import { z } from "zod";
 import { isChatGPTSignInAllowed } from "@/src/providers/chatgpt-auth";
 import type { ProviderSettings } from "@/src/providers/settings";
-import { errorResponse, providers } from "@/src/server";
+import { aiStatus, errorResponse, hasAnthropicCredentials, isDemoMode, providers } from "@/src/server";
 
 /** Public view of the provider settings. Tokens never leave the server. */
-function view(s: ProviderSettings) {
+async function view(s: ProviderSettings) {
   const c = s.chatgpt;
   return {
     provider: s.provider,
+    status: await aiStatus(),
     anthropic: {
-      apiKeySet: Boolean(process.env.ANTHROPIC_API_KEY),
+      apiKeySet: await hasAnthropicCredentials(),
       model: process.env.NEXED_MODEL || "claude-opus-5-5",
-      demoMode: process.env.NEXED_FAKE_LLM === "1",
+      demoMode: isDemoMode(),
     },
     chatgpt: {
       allowed: isChatGPTSignInAllowed(),
@@ -25,7 +26,7 @@ function view(s: ProviderSettings) {
 
 export async function GET() {
   try {
-    return Response.json(view(await providers().settings.get()));
+    return Response.json(await view(await providers().settings.get()));
   } catch (e) {
     return errorResponse(e);
   }
@@ -47,7 +48,7 @@ export async function PATCH(req: Request) {
       if (model && s.chatgpt) s.chatgpt.model = model;
       if (provider) s.provider = provider;
     });
-    return Response.json(view(next));
+    return Response.json(await view(next));
   } catch (e) {
     return errorResponse(e);
   }

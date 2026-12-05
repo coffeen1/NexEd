@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { levelShort } from "@/lib/levels";
 import type { Course } from "@/src/engine/types";
 
 type Row = {
@@ -46,8 +47,9 @@ export default function Home() {
             {visible.map((r) => (
               <Link key={r.course.id} href={`/courses/${r.course.id}`} className="card" style={{ color: "inherit" }}>
                 <h3>{r.title}</h3>
+                {r.course.demo && <span className="pill warn" title="Made in demo mode with sample content, not a real course for this topic">Demo content</span>}
                 <p className="muted small">
-                  {r.course.request.currentLevel} → {r.course.request.targetLevel}
+                  {levelShort(r.course.request.currentLevel)} → {levelShort(r.course.request.targetLevel)}
                 </p>
                 {r.stats ? (
                   <>
