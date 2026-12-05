@@ -66,6 +66,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
   const trackRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const clips = useRef(new Map<number, Clip>());
+  const failed = useRef(new Set<number>());
   const tRef = useRef(0);
   const audioScene = useRef(-1);
   const spoken = useRef<{ scene: number; fromStart: boolean; done: boolean } | null>(null);
@@ -119,21 +120,14 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
       const run = ++prefetchRun.current;
       prefetching.current = true;
       const v = live.current.voice;
-      try {
-        await studio.load();
-      } catch {
-        if (run !== prefetchRun.current) return;
-        prefetching.current = false;
-        setNotice("The studio voice couldn't load in this browser, so the explainer is using your browser's voice.");
-        setMode(canSpeak ? "browser" : "off");
-        return;
-      }
       const order = [...scenes.keys()].slice(from).concat([...scenes.keys()].slice(0, from));
-      for (const i of order) {
+      // Ask for every scene at once, nearest first; shipped clips come back instantly.
+      const pending = order.filter((i) => !clips.current.has(i)).map((i, rank) => ({ i, clip: studio.clip(scenes[i].narration, v, 500 - rank) }));
+      pending.forEach((p) => p.clip.catch(() => undefined));
+      for (const { i, clip: request } of pending) {
         if (run !== prefetchRun.current) return;
-        if (clips.current.has(i)) continue;
         try {
-          const clip = await studio.clip(scenes[i].narration, v);
+          const clip = await request;
           if (run !== prefetchRun.current) return;
           clips.current.set(i, clip);
           setReady((r) => r.map((x, j) => (j === i ? true : x)));
@@ -147,7 +141,14 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
           setDurations(next);
           setT(tRef.current);
         } catch {
-          // A clip that fails falls back to timing by estimate.
+          if (studio.state.status === "failed" && run === prefetchRun.current) {
+            prefetching.current = false;
+            setNotice("The studio voice couldn't load in this browser, so the explainer is using your browser's voice.");
+            setMode(canSpeak ? "browser" : "off");
+            return;
+          }
+          // Otherwise this scene plays silently, timed by estimate.
+          failed.current.add(i);
         }
       }
       if (run === prefetchRun.current) prefetching.current = false;
@@ -160,6 +161,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
     prefetchRun.current++;
     prefetching.current = false;
     clips.current.clear();
+    failed.current.clear();
     setReady(scenes.map(() => false));
     silenceAll();
     if (mode === "studio" && live.current.playing) void prefetch(locate(tRef.current).i);
@@ -208,8 +210,9 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
         const clip = clips.current.get(i);
         const audio = audioRef.current!;
         if (!clip) {
-          waiting = true;
           audio.pause();
+          if (failed.current.has(i)) next = tRef.current + dt * r;
+          else waiting = true;
         } else if (offset < clip.duration - 0.03) {
           if (audioScene.current !== i) {
             audio.src = clip.url;
@@ -355,7 +358,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
   const silent = mode === "off" || (mode === "browser" && !canSpeak);
   const showCaptions = captionPref ?? silent;
   const ended = started && !playing && t >= total - 0.05;
-  const loadingVoice = playing && mode === "studio" && load.status === "loading";
+  const loadingVoice = playing && mode === "studio" && load.status === "loading" && !ready[i];
   const hoverScene = hover ? locate(hover.t, durations).i : -1;
 
   function onKey(e: React.KeyboardEvent) {
