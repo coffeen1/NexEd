@@ -168,6 +168,11 @@ test("structured output is parsed from JSON and retried once when it doesn't mat
     assert.equal(calls.length, 2);
     assert.match(JSON.parse(String(calls[0].init?.body)).input[0].content, /JSON Schema/);
     assert.deepEqual(extractJson('Sure! {"a": 2} hope that helps'), { a: 2 });
+    assert.deepEqual(extractJson('```json\n{"a": 3}\n```'), { a: 3 });
+    // Code blocks inside a JSON string (a programming lesson) must not be taken for a wrapping fence.
+    const lesson = { body: "Try this:\n\n```python\nprint('hi')\n```\n\nThen:\n\n```python\nx = 1\n```" };
+    assert.deepEqual(extractJson(JSON.stringify(lesson, null, 2)), lesson);
+    assert.deepEqual(extractJson("```json\n" + JSON.stringify(lesson) + "\n```"), lesson);
     assert.equal(toInput("s", [{ role: "assistant", content: "hi" }])[0].role, "user");
   } finally {
     await rm(dir, { recursive: true, force: true });

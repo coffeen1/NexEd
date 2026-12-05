@@ -276,22 +276,32 @@ export function reasoningLadder(effort: Effort | undefined): string[] {
   }
 }
 
-/** Pull the JSON object out of a reply, tolerating code fences or stray prose. */
+/**
+ * Pull the JSON object out of a reply, tolerating code fences or stray prose.
+ * The reply itself is tried first: lesson text often holds Markdown code
+ * blocks inside its JSON strings, and those must not be mistaken for a fence
+ * wrapped around the whole reply.
+ */
 export function extractJson(raw: string): unknown {
-  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const text = (fenced ? fenced[1] : raw).trim();
-  try {
-    return JSON.parse(text);
-  } catch {
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      try {
-        return JSON.parse(text.slice(start, end + 1));
-      } catch {
-        return undefined;
-      }
+  const tryParse = (text: string): unknown => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return undefined;
     }
-    return undefined;
+  };
+  const text = raw.trim();
+  const whole = tryParse(text);
+  if (whole !== undefined) return whole;
+  // A fence wrapped around the whole reply: ```json ... ``` (greedy, so inner fences stay inside).
+  const fenced = text.match(/^```(?:json)?\s*([\s\S]*)```$/);
+  if (fenced) {
+    const inner = tryParse(fenced[1].trim());
+    if (inner !== undefined) return inner;
   }
+  // Prose around the object: take the outermost braces.
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start >= 0 && end > start) return tryParse(text.slice(start, end + 1));
+  return undefined;
 }
