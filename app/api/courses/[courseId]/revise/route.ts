@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { app, currentLearnerId, errorResponse } from "@/src/server";
 
-export const maxDuration = 600;
+// 300 s is the most Vercel's Hobby plan allows; curriculum calls stream, so this is ample.
+export const maxDuration = 300;
 
 const Body = z.object({ feedback: z.string().trim().min(3).max(2000) });
 
