@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { FakeLLM } from "../src/engine/fake-llm";
-import { gradeLessonQuiz, lessonResultBrief, publicLesson, repairLesson, type Lesson } from "../src/engine/lesson";
+import { LESSON_FORMAT, gradeLessonQuiz, lessonResultBrief, publicLesson, repairLesson, type Lesson } from "../src/engine/lesson";
+import { TUTOR_SYSTEM } from "../src/engine/prompts";
+import { ruleStrategy } from "../src/engine/strategy";
 import type { ChatMessage } from "../src/engine/llm";
 import { HELD } from "../src/engine/scheduler";
 import { NexEd } from "../src/engine/service";
@@ -35,7 +37,7 @@ test("a lesson is written once, built on the verified answer key, and sent witho
     assert.ok(!json.includes("correctIndex") && !json.includes("keyPoints") && !json.includes("explanation"), "no keys or feedback before answering");
     const stored = (await storage.getDoc<Lesson>("local", courseId, "lessons/m1u1"))!;
     // The gate shuffles options, so keys are no longer all in position 0.
-    const keys = [...stored.quiz.map((q) => q.correctIndex), ...stored.sections.filter((s) => s.check.kind === "choice").map((s) => s.check.correctIndex)];
+    const keys = [...stored.quiz.map((q) => q.correctIndex), ...stored.sections.flatMap((s) => (s.check?.kind === "choice" ? [s.check.correctIndex] : []))];
     assert.ok(keys.some((k) => k !== 0), `keys ${keys}`);
     const again = await nexed.lesson("local", courseId, "m1u1");
     assert.deepEqual(again.lesson, view.lesson, "cached");
@@ -46,15 +48,19 @@ test("section checks: first choice counts, own-words answers get key points and 
   await withCourse(async (nexed, storage, courseId) => {
     await nexed.lesson("local", courseId, "m1u1");
     const lesson = (await storage.getDoc<Lesson>("local", courseId, "lessons/m1u1"))!;
-    const choice = lesson.sections.find((s) => s.check.kind === "choice")!;
-    const wrong = (choice.check.correctIndex + 1) % choice.check.options.length;
+    const choice = lesson.sections.find((s) => s.check?.kind === "choice")!;
+    const key = choice.check!.correctIndex;
+    const wrong = (key + 1) % choice.check!.options.length;
     const r1 = await nexed.answerLessonCheck("local", courseId, "m1u1", choice.id, { choice: wrong });
     assert.equal(r1.answer.correct, false);
-    assert.equal(r1.feedback.correctIndex, choice.check.correctIndex);
-    const r2 = await nexed.answerLessonCheck("local", courseId, "m1u1", choice.id, { choice: choice.check.correctIndex });
+    assert.equal(r1.feedback.correctIndex, key);
+    const r2 = await nexed.answerLessonCheck("local", courseId, "m1u1", choice.id, { choice: key });
     assert.equal(r2.answer.correct, false, "a second try doesn't overwrite the first");
 
-    const recall = lesson.sections.find((s) => s.check.kind === "recall")!;
+    // Give the unchecked part an own-words check to exercise that path.
+    const recall = lesson.sections.find((s) => !s.check)!;
+    recall.check = { kind: "recall", prompt: "Why?", options: [], correctIndex: 0, explanation: "Financing depends on the owner.", keyPoints: ["Financing is the owner's choice"] };
+    await storage.saveDoc("local", courseId, "lessons/m1u1", lesson);
     const r3 = await nexed.answerLessonCheck("local", courseId, "m1u1", recall.id, { text: "Because financing depends on the owner" });
     assert.ok(r3.feedback.keyPoints.length > 0);
     const r4 = await nexed.answerLessonCheck("local", courseId, "m1u1", recall.id, { selfRating: "partly" });
@@ -104,19 +110,24 @@ test("the tutor session after a lesson is told what was missed and not to re-lec
     const session = await nexed.startSession("local", courseId, "m1u1", "learn");
     for await (const _ of nexed.tutorReply("local", courseId, session.id, null)) void _;
     assert.match(spy.lastContext, /<lesson_done>/);
-    assert.match(spy.lastContext, /Do not re-teach the lesson/);
+    assert.match(spy.lastContext, /Don't repeat the lesson wholesale, but do teach/);
     assert.match(spy.lastContext, /Missed objectives: \[m1u1o1\]/);
   }, spy as unknown as FakeLLM);
 });
+
+const part = { explainer: [], objectiveIds: [] as string[], workedExample: { title: "", problem: "", steps: [], result: "" }, analogy: "", pitfalls: [], inPractice: "" };
 
 test("repairLesson drops unknown objectives and turns broken choice checks into own-words checks", () => {
   const unit = { id: "u", title: "U", summary: "", objectives: [{ id: "o1", text: "x" }], prerequisites: [], estimatedMinutes: 10, priority: "core" as const, alreadyKnown: false };
   const lesson: Lesson = {
     title: "T",
     hook: "?",
+    overview: "",
+    keyTerms: [],
+    connections: "",
     sections: [
-      { id: "a", heading: "H", objectiveIds: ["o1", "bogus"], explainer: [], body: "text", check: { kind: "choice", prompt: "p", options: ["only one"], correctIndex: 3, explanation: "e", keyPoints: [] } },
-      { id: "b", heading: "Empty", objectiveIds: [], explainer: [], body: "  ", check: { kind: "recall", prompt: "p", options: [], correctIndex: 0, explanation: "e", keyPoints: [] } },
+      { ...part, id: "a", heading: "H", objectiveIds: ["o1", "bogus"], body: "text", check: { kind: "choice", prompt: "p", options: ["only one"], correctIndex: 3, explanation: "e", keyPoints: [] } },
+      { ...part, id: "b", heading: "Empty", body: "  ", check: { kind: "recall", prompt: "p", options: [], correctIndex: 0, explanation: "e", keyPoints: [] } },
     ],
     takeaways: [],
     quiz: [{ id: "x", objectiveId: "bogus", prompt: "p", options: ["a", "b"], correctIndex: 0, explanation: "" }],
@@ -124,10 +135,11 @@ test("repairLesson drops unknown objectives and turns broken choice checks into 
   const fixed = repairLesson(lesson, unit);
   assert.equal(fixed.sections.length, 1);
   assert.deepEqual(fixed.sections[0].objectiveIds, ["o1"]);
-  assert.equal(fixed.sections[0].check.kind, "recall");
-  assert.deepEqual(fixed.sections[0].check.keyPoints, ["e"]);
+  assert.equal(fixed.sections[0].check!.kind, "recall");
+  assert.deepEqual(fixed.sections[0].check!.keyPoints, ["e"]);
   assert.equal(fixed.quiz.length, 0);
-  assert.equal(publicLesson(fixed).sections[0].check.options.length, 0);
+  assert.equal(publicLesson(fixed).sections[0].check!.options.length, 0);
+  assert.equal(fixed.format, LESSON_FORMAT);
 });
 
 test("quiz grading counts 'I don't know' as wrong and the brief is empty before any work", () => {
@@ -139,3 +151,84 @@ test("quiz grading counts 'I don't know' as wrong and the brief is empty before 
   assert.equal(lessonResultBrief({ ...lesson, title: "T", hook: "", sections: [], takeaways: [] }, { checks: {} }, unit), null);
 });
 
+
+test("lessons explain first: big picture, full explanations and worked examples, with only a few checks", async () => {
+  await withCourse(async (nexed, storage, courseId) => {
+    const view = await nexed.lesson("local", courseId, "m1u1");
+    const l = view.lesson;
+    assert.ok(l.overview.length > 300, "a big-picture overview opens the lesson");
+    assert.ok(l.keyTerms.length >= 3);
+    assert.ok(l.connections.length > 100, "a closing synthesis ties the parts together");
+    for (const s of l.sections) {
+      assert.ok(s.body.split(/\s+/).length > 200, `part "${s.heading}" is a real explanation`);
+      assert.ok(s.workedExample.steps.length >= 2 && s.workedExample.steps.every((st) => st.why), "worked example with reasons");
+    }
+    const checks = l.sections.filter((s) => s.check).length;
+    assert.ok(checks < l.sections.length, "not every part ends in a question");
+    // The class demo lesson follows the same shape.
+    const stored = (await storage.getDoc<Lesson>("local", courseId, "lessons/m1u1"))!;
+    assert.equal(stored.format, LESSON_FORMAT);
+  });
+});
+
+test("repairLesson keeps at most three checks", () => {
+  const unit = { id: "u", title: "U", summary: "", objectives: [{ id: "o1", text: "x" }], prerequisites: [], estimatedMinutes: 10, priority: "core" as const, alreadyKnown: false };
+  const check = { kind: "recall" as const, prompt: "p", options: [], correctIndex: 0, explanation: "e", keyPoints: ["k"] };
+  const lesson = { title: "T", hook: "", overview: "", keyTerms: [], connections: "", takeaways: [], quiz: [], sections: [1, 2, 3, 4, 5].map((i) => ({ ...part, id: `x${i}`, heading: `H${i}`, body: "b", check })) } as Lesson;
+  const fixed = repairLesson(lesson, unit);
+  assert.equal(fixed.sections.filter((s) => s.check).length, 3);
+});
+
+test("parts without a check are marked read; questions about a part get answered and reach the tutor", async () => {
+  class Spy extends FakeLLM {
+    lastContext = "";
+    override async *stream(args: { system: string; messages: ChatMessage[] }) {
+      this.lastContext = args.messages[0]?.content ?? "";
+      yield* super.stream(args);
+    }
+  }
+  const spy = new Spy();
+  await withCourse(async (nexed, storage, courseId) => {
+    const view = await nexed.lesson("local", courseId, "m1u1");
+    const plain = view.lesson.sections.find((s) => !s.check)!;
+    const { read } = await nexed.markLessonRead("local", courseId, "m1u1", plain.id);
+    assert.ok(read[plain.id]);
+    const q = await nexed.askAboutLesson("local", courseId, "m1u1", plain.id, "Give me another example");
+    assert.match(q.answer, /fresh one/);
+    const overviewQ = await nexed.askAboutLesson("local", courseId, "m1u1", null, "Why does this matter?");
+    assert.equal(overviewQ.sectionId, null);
+    const again = await nexed.lesson("local", courseId, "m1u1");
+    assert.equal(again.progress.questions?.length, 2, "questions are kept with the lesson");
+    await assert.rejects(nexed.askAboutLesson("local", courseId, "m1u1", "nope", "?"), /Section not found/);
+
+    const session = await nexed.startSession("local", courseId, "m1u1", "learn");
+    for await (const _ of nexed.tutorReply("local", courseId, session.id, null)) void _;
+    assert.match(spy.lastContext, /Questions they asked while reading: "Give me another example"/);
+  }, spy as unknown as FakeLLM);
+});
+
+test("a lesson written in the old format is rewritten on open, and its stale answers cleared", async () => {
+  await withCourse(async (nexed, storage, courseId) => {
+    await nexed.lesson("local", courseId, "m1u1");
+    const stored = (await storage.getDoc<Lesson>("local", courseId, "lessons/m1u1"))!;
+    const old = { ...stored, format: undefined, overview: undefined, title: "Old thin lesson" } as unknown as Lesson;
+    await storage.saveDoc("local", courseId, "lessons/m1u1", old);
+    await storage.saveDoc("local", courseId, "lesson-progress/m1u1", { checks: { s1: { choice: 0, correct: true, at: "x" } } });
+    const view = await nexed.lesson("local", courseId, "m1u1");
+    assert.notEqual(view.lesson.title, "Old thin lesson");
+    assert.ok(view.lesson.overview.length > 0);
+    assert.deepEqual(view.progress.checks, {});
+  });
+});
+
+test("the tutor explains new ideas before questioning, and answers questions directly", () => {
+  assert.match(TUTOR_SYSTEM, /teacher first and a questioner second/);
+  assert.match(TUTOR_SYSTEM, /Never answer a learner's question with a question/);
+  assert.match(TUTOR_SYSTEM, /never ask more than two questions in a row without explaining/);
+  assert.doesNotMatch(TUTOR_SYSTEM, /Your own explanations should be short/);
+  // Novices and developing learners get explanation first; learner-led explaining only for the proficient.
+  const base = { errorRate: null, helpRate: null, wheelSpinning: [], overconfident: false, lastAffect: null };
+  assert.equal(ruleStrategy({ ...base, band: "novice" }).talk, "explain_then_check");
+  assert.equal(ruleStrategy({ ...base, band: "developing" }).talk, "explain_then_check");
+  assert.equal(ruleStrategy({ ...base, band: "proficient", errorRate: 0.1 }).talk, "socratic");
+});

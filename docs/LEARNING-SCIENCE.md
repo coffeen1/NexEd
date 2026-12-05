@@ -71,15 +71,30 @@ Placement and test-out decide what a learner skips, so a bad item costs a lot. M
 
 Curriculum repair now also makes sure a required unit never depends on an "optional" one.
 
-## Lessons: teach, stop and ask, then test
+## Lessons: explain first, then check lightly
 
-Each unit opens with a lesson the learner reads and watches before the tutor session (`src/engine/lesson.ts`, page `app/courses/[courseId]/lesson/[unitId]`). It is built to avoid passive reading:
+Each unit opens with a lesson the learner reads and watches before the tutor session (`src/engine/lesson.ts`, page `app/courses/[courseId]/lesson/[unitId]`). It reads like a good textbook chapter taught by a good lecturer, with interaction built in.
+
+**Why explanation comes first (format 2, 2026-12).** The first version leaned hard on retrieval and questioning, and in real use it felt like being quizzed on things nobody had explained. The evidence agrees that this is the wrong balance for new material: novices learn more, faster, from complete explanation and worked examples than from discovery or questioning before instruction (Kirschner, Sweller & Clark 2006; the worked-example effect, Sweller & Cooper 1985; expertise reversal, Kalyuga et al. 2003, which is why the proficient still get attempt-first). Retrieval practice strengthens what has been learned; it is not how something is learned the first time. So each lesson now has:
+
+- **The big picture first.** An overview of what the unit is about, why it matters, how it fits with the units before and after it (the prompt is given the neighbouring units), and a roadmap; key terms with plain definitions (advance organisers, Ausubel 1960).
+- **Full explanations.** Each part's written explanation is 300-700 words: the idea, why it is true, the formula or structure with each part explained, and links to earlier ideas.
+- **A worked example with a reason for every step**, set apart from the text, plus an everyday analogy (and where it breaks down), the common mistakes, and where the idea shows up in real work.
+- **Ask about this part.** Every part (and the overview) has a box to ask the tutor a question in place, with one-tap "explain it another way", "give me another example", "why does this work?" and "explain it more simply". Answers are saved and passed to the tutor session.
+- **A closing synthesis** ("Putting it together") that ties the parts into one picture and to the rest of the course.
+- **Fewer, lighter checks.** About half the parts end in a quick check (at most three per lesson); the rest end with "Next part". The free-recall recap is optional, and the end quiz has one question per objective.
+
+Lessons written in the older format are rewritten the next time they are opened (their lesson-page answers are cleared; mastery already earned stays).
+
+The tutor follows the same balance: it explains a new idea fully (big picture, reasons, worked example, analogy, common mistake) before asking about it, answers a learner's question directly instead of with a question, asks no more than two questions in a row without teaching something, and keeps the hint ladder for practice problems. Learner-led explaining ("socratic") is now the default only for learners already proficient in the material.
+
+The rest of the design:
 
 - **Segmented.** 2-5 short parts, one idea each, unlocked one at a time at the learner's pace (segmenting principle, Mayer & Pilegard 2014).
 - **Narrated explainers, made as code.** Each part has a 45-90 second animated explainer: scenes of keywords, steps, comparisons, flows or one big formula that appear as the narrator reaches them. It plays like a video, with a draggable timeline split into chapters, speed control and full screen. The narrator is Kokoro-82M, an open (Apache-2.0) neural voice that runs on the learner's device (`public/tts-worker.js`, `lib/narrator.ts`), with the browser's own voice or captions as fallbacks. To avoid waiting at play: the voice starts loading when a course opens, every explainer's narration is generated as soon as its lesson opens (the scene about to play jumps the queue), clips are cached on the device, and the demo lessons ship with pre-recorded narration (`public/narration`, made with `scripts/render-narration.py`). The screen shows structure and the voice explains (multimedia and modality principles); captions are off while the voice plays to avoid the redundancy effect, and on when muted. No video files or paid APIs, so it works offline, in demo mode, and costs nothing beyond writing the lesson.
-- **Stopped mid-lesson.** Every part ends with a question the learner must answer before the next part appears. Interpolated questions in video lectures reduce mind wandering and improve final test scores (Szpunar, Khan & Schacter 2013). Questions ask the learner to apply, predict or explain, and wrong options come from the unit's known misconceptions. Feedback says why, not just right or wrong (Butler, Godbole & Marsh 2013). Some checks are own-words answers: the learner writes, sees the key points and a model answer, and rates their own answer.
-- **Hook first.** A question before teaching (pretesting) focuses attention on what matters (Richland, Kornell & Kao 2009).
-- **Free recall before the summary.** The learner writes everything they remember before seeing the takeaways (Karpicke & Blunt 2011: retrieval beats concept mapping and re-reading).
+- **Stopped mid-lesson, lightly.** Some parts end with a question the learner answers before the next part appears. Interpolated questions in video lectures reduce mind wandering and improve final test scores (Szpunar, Khan & Schacter 2013). Questions ask the learner to apply, predict or explain, and wrong options come from the unit's known misconceptions. Feedback says why, not just right or wrong (Butler, Godbole & Marsh 2013). Some checks are own-words answers: the learner writes, sees the key points and a model answer, and rates their own answer.
+- **Hook first.** A real-world puzzle the lesson answers focuses attention on what matters (related to pretesting, Richland, Kornell & Kao 2009), without being a quiz question.
+- **Optional free recall before the summary.** The learner can write what they remember before seeing the takeaways (Karpicke & Blunt 2011), or skip straight to them.
 - **Quiz at the end, on new situations.** Multiple choice through the same quality gate as other quizzes (independent solve, cue checks, shuffled keys).
 
 What counts: a quiz minutes after reading measures short-term recognition, so it never completes a unit. Correct objectives rise to 0.6 (under "held") and missed ones are marked weak; the tutor session that follows is told the results and starts with retrieval on what was missed, then the unseen transfer problems, which still decide mastery. The lesson reuses the verified worked examples from the hidden lesson plan and never shows its transfer problems.
