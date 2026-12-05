@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CourseRequest, Unit } from "./types";
+import { BeatSchema, boardNarration, repairBeats } from "./board";
 
 /**
  * The readable, watchable lesson for one unit: short segments, each with a
@@ -26,14 +27,14 @@ import type { CourseRequest, Unit } from "./types";
  * transfer problems: those stay unseen for the tutor's unaided mastery check.
  */
 
-export const SCENE_LAYOUTS = ["title", "bullets", "steps", "compare", "flow", "highlight"] as const;
+export const SCENE_LAYOUTS = ["title", "bullets", "steps", "compare", "flow", "highlight", "board"] as const;
 export type SceneLayout = (typeof SCENE_LAYOUTS)[number];
 
 export const SceneSchema = z.object({
   layout: z
     .enum(SCENE_LAYOUTS)
     .describe(
-      "title: heading plus one subtitle in items[0]. bullets: 2-4 short keyword phrases. steps: 2-5 numbered steps of a method or worked example, one line each. compare: two columns, items = left column, rightItems = right column, labels = [left label, right label]. flow: 2-5 boxes joined by arrows (a process or cause and effect). highlight: one big number, formula or term in items[0] with a short caption in items[1].",
+      "title: heading plus one subtitle in items[0]. bullets: 2-4 short keyword phrases. steps: 2-5 numbered steps of a method or worked example, one line each. compare: two columns, items = left column, rightItems = right column, labels = [left label, right label]. flow: 2-5 boxes joined by arrows (a process or cause and effect). highlight: one big number, formula or term in items[0] with a short caption in items[1]. board: a whiteboard the narrator draws on while talking, built from `beats` (items empty); best for worked examples, calculations, derivations and cause-and-effect diagrams.",
     ),
   heading: z.string().describe("On-screen heading, under 8 words"),
   items: z.array(z.string()).describe("On-screen text for the layout: keywords and short phrases, never full sentences of narration"),
@@ -41,7 +42,10 @@ export const SceneSchema = z.object({
   labels: z.array(z.string()).describe("compare only: [left label, right label]. Empty for other layouts."),
   narration: z
     .string()
-    .describe("What the narrator says while this scene is on screen: 1-3 short spoken sentences, under 45 words. Explains the visual; does not read its text aloud word for word."),
+    .describe("What the narrator says while this scene is on screen: 1-3 short spoken sentences, under 45 words. Explains the visual; does not read its text aloud word for word. board: the beats' sentences joined in order."),
+  beats: z
+    .array(BeatSchema)
+    .describe("board only: 3-10 beats, each one spoken sentence plus the drawing that happens as it is said, building the picture step by step. Empty for other layouts."),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
@@ -95,7 +99,7 @@ export const LESSON_SYSTEM = `You write the lesson a learner reads and watches b
 Structure:
 - hook: one question or puzzle the learner can try before being taught; the lesson answers it.
 - sections: 2-5, each one main idea, in the order they build. Cover every objective. Each section has:
-  - explainer: a 3-6 scene narrated animated explainer. The screen shows structure (keywords, steps, a comparison, a flow, one big formula); the narration explains it in speech. Never put narration sentences on screen and never just read the screen aloud. Start with a scene that frames the idea and end with one that lands it.
+  - explainer: a 3-6 scene narrated animated explainer. The screen shows structure (keywords, steps, a comparison, a flow, one big formula); the narration explains it in speech. Never put narration sentences on screen and never just read the screen aloud. Start with a scene that frames the idea and end with one that lands it. For a worked example, calculation, derivation or cause-and-effect chain, use one "board" scene: the narrator writes each line, draws boxes and arrows, and circles or crosses out things exactly as they talk about them (one beat per sentence; refer only to ids already drawn).
   - body: the written explanation with a concrete example. For procedures, work the example step by step with the reason for each step. Explain why, not just what.
   - check: one question the learner must answer before the next section. Make it require applying or explaining the idea just taught (predict an outcome, pick the right method for a new case, spot the error). Use kind "recall" (explain in your own words) for at least one section when the unit is conceptual. Choice distractors come from the misconceptions in the lesson plan.
 - takeaways: 3-6 sentences the learner compares against their own recall at the end.
@@ -109,6 +113,14 @@ export function lessonUser(request: CourseRequest, unit: Unit, planBrief: string
 Unit ${unit.id}: ${unit.title}: ${unit.summary}${unit.domain ? `\nKind of material: ${unit.domain}` : ""}
 Objectives:
 ${objectives}${planBrief ? `\n\n<lesson_plan note="the tutor's verified answer key; use the worked examples and misconceptions, never the transfer problems">\n${planBrief}\n</lesson_plan>` : ""}`;
+}
+
+/** A board scene speaks its beats; any other layout carries no beats. A board with nothing to draw falls back to bullets. */
+export function repairScene(scene: Scene): Scene {
+  if (scene.layout !== "board") return { ...scene, beats: [] };
+  const beats = repairBeats(scene.beats ?? []);
+  if (!beats.some((b) => b.action !== "none")) return { ...scene, layout: scene.items.length ? "bullets" : "title", beats: [] };
+  return { ...scene, items: [], rightItems: [], labels: [], beats, narration: boardNarration(beats) };
 }
 
 /** Keep the lesson usable whatever the model returned: valid ids, sane scenes, one check per section. */
@@ -125,7 +137,7 @@ export function repairLesson(lesson: Lesson, unit: Unit): Lesson {
         ...s,
         id: `s${i + 1}`,
         objectiveIds: s.objectiveIds.filter((id) => valid.has(id)),
-        explainer: s.explainer.filter((sc) => sc.heading.trim() || sc.narration.trim()).slice(0, 8),
+        explainer: s.explainer.filter((sc) => sc.heading.trim() || sc.narration.trim()).slice(0, 8).map(repairScene),
         check,
       };
     });

@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@/src/engine/lesson";
+import { spokenCues } from "@/src/engine/board";
+import { Board } from "./Board";
 import { STUDIO_VOICES, pickBrowserVoice, studioNarrator, type Clip, type LoadState, type StudioVoice, type VoiceMode } from "@/lib/narrator";
 
 /**
@@ -27,15 +29,26 @@ const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 const estimate = (s: Scene) => Math.max(2.8, words(s.narration).length / 2.6) + GAP;
 
 function itemCount(scene: Scene): number {
+  if (scene.layout === "board") return 0;
   if (scene.layout === "compare") return Math.max(scene.items.length, scene.rightItems.length);
   if (scene.layout === "title" || scene.layout === "highlight") return Math.min(2, scene.items.length);
   return scene.items.length;
 }
 
-/** When item k of a scene appears, in seconds from the scene's start. */
-function appearAt(k: number, n: number, duration: number) {
+/** The on-screen text of each revealable item, row by row (a compare row has both columns). */
+function itemTexts(scene: Scene): string[] {
+  const n = itemCount(scene);
+  return Array.from({ length: n }, (_, k) => (scene.layout === "compare" ? `${scene.items[k] ?? ""} ${scene.rightItems[k] ?? ""}` : scene.items[k] ?? ""));
+}
+
+/**
+ * When item k of a scene appears, in seconds from the scene's start: just as
+ * the narrator first says one of its words (src/engine/board.ts spokenCues),
+ * so the screen shows each thing while it's being talked about.
+ */
+function appearAt(cue: number, duration: number) {
   const speaking = Math.max(1, duration - GAP);
-  return 0.35 + (k * speaking * 0.8) / Math.max(1, n);
+  return Math.max(0.35, cue * speaking - 0.15);
 }
 
 function clock(sec: number) {
@@ -77,6 +90,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
 
+  const cues = useMemo(() => scenes.map((s) => spokenCues(itemTexts(s), s.narration)), [scenes]);
   const starts = useMemo(() => durations.reduce<number[]>((a, d, i) => (a.push(i ? a[i - 1] + durations[i - 1] : 0), a), []), [durations]);
   const total = durations.reduce((s, d) => s + d, 0);
   const locate = useCallback((time: number, d = live.current.durations) => {
@@ -354,7 +368,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
   const { i, offset } = locate(t, durations);
   const scene = scenes[i];
   const n = itemCount(scene);
-  const visible = !started ? n : Array.from({ length: n }, (_, k) => k).filter((k) => offset >= appearAt(k, n, durations[i])).length;
+  const visible = !started ? n : Array.from({ length: n }, (_, k) => k).filter((k) => offset >= appearAt(cues[i][k] ?? 0, durations[i])).length;
   const silent = mode === "off" || (mode === "browser" && !canSpeak);
   const showCaptions = captionPref ?? silent;
   const ended = started && !playing && t >= total - 0.05;
@@ -385,7 +399,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
         <div className={`stage${showCaptions && started ? " has-captions" : ""}`} onClick={() => (menu ? setMenu(false) : playing ? setPlaying(false) : play())}>
           <div className="stage-bg" aria-hidden><span className="orb a" /><span className="orb b" /></div>
           <div className="chapter-chip">{i + 1} / {scenes.length}</div>
-          <SceneView key={i} scene={scene} visible={visible} />
+          {scene.layout === "board" ? <Board key={i} scene={scene} offset={offset} speaking={durations[i] - GAP} started={started} /> : <SceneView key={i} scene={scene} visible={visible} />}
           {showCaptions && started && <div className="caption">{scene.narration}</div>}
           {!started && (
             <div className="stage-play" aria-hidden>
