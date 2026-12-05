@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ChatMessage, LLM, UsageSink } from "../engine/llm";
+import type { ChatMessage, Effort, LLM, UsageSink } from "../engine/llm";
 import type { Usage } from "../engine/usage";
 import { ChatGPTAuthError, RESOURCE, refreshConnection } from "./chatgpt-auth";
 import type { ChatGPTConnection, SettingsStore } from "./settings";
@@ -110,14 +110,32 @@ export class ChatGPTLLM implements LLM {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  private async *run(input: InputItem[], onUsage?: UsageSink): AsyncGenerator<string> {
+  /** Reasoning efforts the connected model rejected, so later calls skip straight to one it accepts. */
+  private rejected = new Map<string, Set<string>>();
+
+  private async *run(input: InputItem[], onUsage?: UsageSink, effort?: Effort): AsyncGenerator<string> {
     const conn = await this.tokens.connection();
     if (!conn.model) throw new Error("Pick a ChatGPT model in Settings first.");
-    const res = await this.fetchImpl(`${RESOURCE}/responses`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${conn.accessToken}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model: conn.model, input, store: false, stream: true }),
-    });
+    const model = conn.model;
+    const rejected = this.rejected.get(model) ?? new Set<string>();
+    this.rejected.set(model, rejected);
+    // Ask reasoning models to think as hard as the step deserves (curriculum
+    // planning asks for the most). Not every model takes every level, or any
+    // reasoning setting at all, so step down on a 400 that names it.
+    const candidates = [...reasoningLadder(effort), null].filter((e) => e === null || !rejected.has(e));
+    let res: Response | null = null;
+    for (const level of candidates) {
+      res = await this.fetchImpl(`${RESOURCE}/responses`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${conn.accessToken}`, "Content-Type": "application/json", Accept: "text/event-stream" },
+        body: JSON.stringify({ model, input, store: false, stream: true, ...(level ? { reasoning: { effort: level } } : {}) }),
+      });
+      if (res.status !== 400 || !level) break;
+      const err = (await res.clone().json().catch(() => ({}))) as { error?: { message?: string; param?: string } };
+      if (!/reasoning/i.test(`${err.error?.param ?? ""} ${err.error?.message ?? ""}`)) break;
+      rejected.add(level);
+    }
+    if (!res) throw new Error("ChatGPT request failed.");
     if (res.status === 401) throw new ChatGPTAuthError("Your ChatGPT connection expired. Reconnect it in Settings.");
     if (!res.ok || !res.body) {
       const err = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
@@ -149,19 +167,19 @@ export class ChatGPTLLM implements LLM {
     if (!completed) throw new Error("ChatGPT stopped before finishing its answer. Please try again.");
   }
 
-  private async collect(input: InputItem[], onUsage?: UsageSink): Promise<string> {
+  private async collect(input: InputItem[], onUsage?: UsageSink, effort?: Effort): Promise<string> {
     let out = "";
-    for await (const chunk of this.run(input, onUsage)) out += chunk;
+    for await (const chunk of this.run(input, onUsage, effort)) out += chunk;
     return out;
   }
 
-  async structured<S extends z.ZodType>({ system, user, schema, onUsage }: { system: string; user: string; schema: S; onUsage?: UsageSink }): Promise<z.infer<S>> {
+  async structured<S extends z.ZodType>({ system, user, schema, onUsage, effort }: { system: string; user: string; schema: S; onUsage?: UsageSink; effort?: Effort }): Promise<z.infer<S>> {
     const jsonSchema = JSON.stringify(z.toJSONSchema(schema));
     const ask = `${user}\n\nReply with a single JSON object and nothing else (no prose, no code fences). It must match this JSON Schema:\n${jsonSchema}`;
     let input = toInput(system, [{ role: "user", content: ask }]);
     let lastError = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      const raw = await this.collect(input, onUsage);
+      const raw = await this.collect(input, onUsage, effort);
       const parsed = schema.safeParse(extractJson(raw));
       if (parsed.success) return parsed.data as z.infer<S>;
       lastError = parsed.error.message;
@@ -170,12 +188,32 @@ export class ChatGPTLLM implements LLM {
     throw new Error("ChatGPT returned output that did not match the expected format. Please try again.");
   }
 
-  async text({ system, user, onUsage }: { system: string; user: string; onUsage?: UsageSink }): Promise<string> {
-    return this.collect(toInput(system, [{ role: "user", content: user }]), onUsage);
+  async text({ system, user, onUsage, effort }: { system: string; user: string; onUsage?: UsageSink; effort?: Effort }): Promise<string> {
+    return this.collect(toInput(system, [{ role: "user", content: user }]), onUsage, effort);
   }
 
-  async *stream({ system, messages, onUsage }: { system: string; messages: ChatMessage[]; onUsage?: UsageSink }): AsyncIterable<string> {
-    yield* this.run(toInput(system, messages), onUsage);
+  async *stream({ system, messages, onUsage, effort }: { system: string; messages: ChatMessage[]; onUsage?: UsageSink; effort?: Effort }): AsyncIterable<string> {
+    yield* this.run(toInput(system, messages), onUsage, effort);
+  }
+}
+
+/**
+ * OpenAI reasoning levels to try for an effort, strongest first. "xhigh" only
+ * exists on newer models; anything rejected falls through to the next.
+ */
+export function reasoningLadder(effort: Effort | undefined): string[] {
+  switch (effort) {
+    case "max":
+    case "xhigh":
+      return ["xhigh", "high"];
+    case "high":
+      return ["high"];
+    case "medium":
+      return ["medium"];
+    case "low":
+      return ["low"];
+    default:
+      return [];
   }
 }
 

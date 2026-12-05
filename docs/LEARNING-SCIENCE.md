@@ -100,3 +100,11 @@ Some popular ideas were left out on purpose: points, leagues and rigid streaks (
 - **Curriculum**: plans for three kinds of gap, checked for vague objectives, project coverage, unit sizing and time at the learner's budget, and graded against the best programs an expert knows.
 
 Thresholds are in `evals/run.ts`. `--strict` makes a failing threshold fail the run.
+
+## Curriculum planning pipeline (`src/engine/curriculum-pipeline.ts`)
+
+Planning is the highest-leverage step, so it runs as five deliberate stages, each its own high-effort model call with saved output: **research** (cognitive task analysis: target performances, named standards, expert blind spots, misconceptions), **map** (a prerequisite knowledge graph, repaired in code to be acyclic), **draft** (the curriculum from the research and map), **critique** (an independent expert review scoring coverage, sequencing, efficiency, rigour and application, with concrete fixes) and **refine** (skipped when the review finds nothing). The browser runs one stage per request, so each stays within serverless limits, shows its findings as it finishes, and a failed stage is retried alone. On ChatGPT, high-effort calls request deep reasoning (`xhigh`, stepping down to `high` or none if the model rejects it).
+
+## Weak-spot loop (`src/engine/skills.ts`)
+
+Each objective is in one of three states once assessed: **weak** (below held: re-checked within a day and offered as a weak-spot drill), **confirming** (held once: re-checked on a fresh problem within 3 days, since one clean showing can be luck or short-term memory) and **solid** (held in two sessions at least 16 hours apart: only then left to the normal forgetting-curve spacing). Slipping below held resets to weak. Drill sessions pick weak objectives first and require two unaided solves in a row, the second a transfer case, on problems the learner hasn't seen. The dashboard shows the three groups and the end-of-session summary says where each skill now stands.

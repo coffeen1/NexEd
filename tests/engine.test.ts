@@ -284,8 +284,8 @@ test("every model call in the learning loop is metered into usage.json", async (
     for await (const _ of nexed.tutorReply("local", course.id, s.id, "hi")) void _;
     await nexed.endSession("local", course.id, s.id);
     const usage = (await nexed.overview("local", course.id)).plan!.usage;
-    assert.deepEqual(Object.fromEntries(Object.entries(usage.byPurpose).map(([k, v]) => [k, v!.calls])), { placement: 1, check: 1, curriculum: 1, "lesson-plan": 2, tutor: 2, review: 1, profile: 1 });
-    assert.equal(Number(usage.totals.costUsd.toFixed(3)), 0.072);
+    assert.deepEqual(Object.fromEntries(Object.entries(usage.byPurpose).map(([k, v]) => [k, v!.calls])), { placement: 1, check: 1, curriculum: 5, "lesson-plan": 2, tutor: 2, review: 1, profile: 1 });
+    assert.equal(Number(usage.totals.costUsd.toFixed(3)), 0.104);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
