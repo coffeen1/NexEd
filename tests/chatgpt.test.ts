@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
-import { buildAuthorizeUrl, completeSignIn, loopbackRedirectUri, newHostId, refreshConnection, TOKEN_URL } from "../src/providers/chatgpt-auth";
+import { buildAuthorizeUrl, completeSignIn, isValidHostId, loopbackRedirectUri, newHostId, refreshConnection, TOKEN_URL } from "../src/providers/chatgpt-auth";
 import { ChatGPTLLM, ChatGPTTokens, ChatGPTUsageLimitError, extractJson, toInput } from "../src/providers/chatgpt-llm";
 import { ProviderRouter } from "../src/providers/router";
 import { type ChatGPTConnection, SettingsStore } from "../src/providers/settings";
@@ -28,6 +28,14 @@ function fakeFetch(handler: (url: string, init?: RequestInit) => Response) {
 
 const sse = (events: object[]) =>
   new Response(events.map((e) => `event: x\ndata: ${JSON.stringify(e)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } });
+
+test("host id is a UUID URN, the only form OpenAI accepts", () => {
+  const id = newHostId();
+  assert.match(id, /^urn:uuid:[0-9a-f-]{36}$/);
+  assert.ok(isValidHostId(id));
+  assert.ok(!isValidHostId("nexed-0b6f3c4e-8a1d-4f2b-9c3e-5d6a7b8c9d0e"));
+  assert.ok(!isValidHostId(""));
+});
 
 test("authorize URL registers on first sign-in with PKCE and a 127.0.0.1 callback", () => {
   const c = conn();

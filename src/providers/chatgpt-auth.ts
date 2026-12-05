@@ -29,8 +29,18 @@ export function isChatGPTSignInAllowed(): boolean {
 
 const b64url = (buf: Buffer) => buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
+/**
+ * This install's ext_agent_host_id. OpenAI only accepts a UUID URN
+ * ("urn:uuid:<uuid>"); anything else is rejected with "Invalid authorize request".
+ */
 export function newHostId(): string {
-  return `nexed-${randomUUID()}`;
+  return `urn:uuid:${randomUUID()}`;
+}
+
+const HOST_ID_RE = /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidHostId(id: string | null | undefined): boolean {
+  return !!id && HOST_ID_RE.test(id);
 }
 
 export type PendingSignIn = { state: string; nonce: string; verifier: string; redirectUri: string; createdAt: number; returnTo?: string };

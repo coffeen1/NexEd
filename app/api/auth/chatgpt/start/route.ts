@@ -1,4 +1,4 @@
-import { buildAuthorizeUrl, isChatGPTSignInAllowed, loopbackRedirectUri, newHostId } from "@/src/providers/chatgpt-auth";
+import { buildAuthorizeUrl, isChatGPTSignInAllowed, isValidHostId, loopbackRedirectUri, newHostId } from "@/src/providers/chatgpt-auth";
 import { errorResponse, providers } from "@/src/server";
 
 const TEN_MINUTES = 10 * 60 * 1000;
@@ -12,6 +12,9 @@ export async function GET(req: Request) {
     const { settings, pending } = providers();
     const s = await settings.update((s) => {
       s.chatgpt ??= { hostId: newHostId(), clientId: null, accessToken: null, refreshToken: null, expiresAt: 0, email: null, model: null, connectedAt: null };
+      // Older builds saved a host id OpenAI rejects ("nexed-<uuid>"). Those sign-ins
+      // never completed, so replacing it (and any half-issued client id) is safe.
+      if (!isValidHostId(s.chatgpt.hostId)) s.chatgpt = { ...s.chatgpt, hostId: newHostId(), clientId: null };
     });
     const { url: authorizeUrl, pending: p } = buildAuthorizeUrl(s.chatgpt!, loopbackRedirectUri(port));
     for (const [k, v] of pending) if (Date.now() - v.createdAt > TEN_MINUTES) pending.delete(k);
