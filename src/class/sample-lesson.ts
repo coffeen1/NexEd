@@ -7,7 +7,7 @@ import type { Lesson, Scene } from "../engine/lesson";
  * Every multiple-choice key is option 0, as the fake item checker expects.
  */
 
-const scene = (layout: Scene["layout"], heading: string, items: string[], narration: string, extra: Partial<Scene> = {}): Scene => ({ layout, heading, items, rightItems: [], labels: [], narration, ...extra });
+const scene = (layout: Scene["layout"], heading: string, items: string[], narration: string, extra: Partial<Scene> = {}): Scene => ({ layout, heading, items, rightItems: [], labels: [], beats: [], narration, ...extra });
 
 export const SAMPLE_BOND_LESSON: Lesson = {
   title: "Pricing a semiannual coupon bond (Quiz 4)",

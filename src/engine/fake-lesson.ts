@@ -1,4 +1,5 @@
 import type { Lesson, Scene } from "./lesson";
+import { boardNarration, type Beat } from "./board";
 
 /**
  * Demo lessons for the offline model (`NEXED_FAKE_LLM=1`), written by hand so
@@ -13,9 +14,14 @@ const scene = (layout: Scene["layout"], heading: string, items: string[], narrat
   items,
   rightItems: [],
   labels: [],
+  beats: [],
   narration,
   ...extra,
 });
+
+/** A whiteboard scene: its narration is its beats' sentences, so the pre-recorded audio still matches. */
+const beat = (say: string, action: Beat["action"], id = "", text = "", target = "", to = ""): Beat => ({ say, action, id, text, target, to });
+const board = (heading: string, beats: Beat[]): Scene => scene("board", heading, [], boardNarration(beats), { beats });
 
 const NOI: Lesson = {
   title: "Net operating income: what a property earns on its own",
@@ -48,7 +54,13 @@ The idea to carry forward: *start from the building's own income, then layer on 
       objectiveIds: ["m1u1o1"],
       explainer: [
         scene("title", "Net operating income", ["What the property itself earns"], "Every valuation in real estate starts with one number: net operating income, or NOI. Let's build it from scratch."),
-        scene("flow", "Building NOI", ["Potential rent", "− Vacancy", "= Effective income", "− Operating expenses", "= NOI"], "Start with the rent you'd collect if every unit were full. Take off vacancy and bad debt to get what you actually collect. Then subtract the costs of running the building. What's left is NOI."),
+        board("Building NOI", [
+          beat("Start with the rent you'd collect if every unit were full.", "write", "a", "Potential rent (every unit full)"),
+          beat("Take off vacancy and bad debt", "write", "b", "− Vacancy & bad debt"),
+          beat("to get what you actually collect.", "underline", "", "", "b"),
+          beat("Then subtract the costs of running the building.", "write", "c", "− Operating expenses"),
+          beat("What's left is NOI.", "formula", "d", "= NOI"),
+        ]),
         scene("compare", "What counts as an operating expense?", ["Property taxes", "Insurance", "Repairs & maintenance", "Management, utilities"], "Operating expenses are the costs any owner would pay to keep the building running. Mortgage payments, big renovations and income tax are not on that list.", {
           rightItems: ["Mortgage payments", "Capital improvements", "Owner's income tax", "Depreciation"],
           labels: ["In NOI", "Not in NOI"],
@@ -108,7 +120,12 @@ The hard part isn't the arithmetic; it's deciding what counts as an operating ex
           labels: ["No loan", "With loan"],
         }),
         scene("bullets", "Financing is the owner's choice", ["Property: rents, costs", "Owner: loan, taxes", "NOI measures the property"], "How much someone borrows is a choice the owner makes, not a feature of the building. NOI measures the building, so both owners have the same NOI."),
-        scene("flow", "Where debt shows up", ["NOI", "− Debt service", "= Cash flow before tax"], "Debt still matters. It shows up one line lower: subtract the loan payments from NOI and you get the owner's cash flow."),
+        board("Where debt shows up", [
+          beat("Debt still matters.", "node", "n", "NOI"),
+          beat("It shows up one line lower:", "node", "c", "Cash flow before tax"),
+          beat("subtract the loan payments from NOI", "arrow", "", "− debt service", "n", "c"),
+          beat("and you get the owner's cash flow.", "circle", "", "", "c"),
+        ]),
       ],
       body: `The rule that NOI leaves out financing isn't an accounting quirk. It follows from what NOI is *for*: measuring **the property, not the owner**.
 
@@ -207,7 +224,11 @@ Later units refine this picture. Direct capitalization uses one year's income; d
       explainer: [
         scene("title", "The capitalization rate", ["Income as a share of price"], "A cap rate tells you how much income a property produces for each dollar of price."),
         scene("highlight", "The formula", ["Cap rate = NOI ÷ Value", "Value = NOI ÷ Cap rate"], "Divide NOI by the price and you get the cap rate. Flip it around, and if you know the market cap rate, you can value any building from its NOI."),
-        scene("steps", "Worked example", ["NOI = $75,000", "Market cap rate = 6%", "Value = 75,000 ÷ 0.06", "Value = $1,250,000"], "Say similar buildings trade at a six percent cap rate. Seventy-five thousand divided by point zero six gives one point two five million dollars."),
+        board("Worked example", [
+          beat("Say similar buildings trade at a six percent cap rate.", "write", "a", "NOI $75,000 · market cap rate 6%"),
+          beat("Seventy-five thousand divided by point zero six", "formula", "b", "Value = 75,000 ÷ 0.06"),
+          beat("gives one point two five million dollars.", "formula", "c", "= $1,250,000"),
+        ]),
       ],
       body: `Back to the hook: a building earns $75,000 a year. Is that worth $750,000 or $1.5 million? On its own, you can't say. You need to know what buyers are paying for income like this *right now*, in this market, for this kind of building. The cap rate is how the market expresses that.
 

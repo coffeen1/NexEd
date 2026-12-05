@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CourseRequest, Curriculum, Unit } from "./types";
+import { BeatSchema, boardNarration, repairBeats } from "./board";
 
 /**
  * The readable, watchable lesson for one unit, built like a good textbook
@@ -36,14 +37,14 @@ import type { CourseRequest, Curriculum, Unit } from "./types";
  * transfer problems: those stay unseen for the tutor's unaided mastery check.
  */
 
-export const SCENE_LAYOUTS = ["title", "bullets", "steps", "compare", "flow", "highlight"] as const;
+export const SCENE_LAYOUTS = ["title", "bullets", "steps", "compare", "flow", "highlight", "board"] as const;
 export type SceneLayout = (typeof SCENE_LAYOUTS)[number];
 
 export const SceneSchema = z.object({
   layout: z
     .enum(SCENE_LAYOUTS)
     .describe(
-      "title: heading plus one subtitle in items[0]. bullets: 2-4 short keyword phrases. steps: 2-5 numbered steps of a method or worked example, one line each. compare: two columns, items = left column, rightItems = right column, labels = [left label, right label]. flow: 2-5 boxes joined by arrows (a process or cause and effect). highlight: one big number, formula or term in items[0] with a short caption in items[1].",
+      "title: heading plus one subtitle in items[0]. bullets: 2-4 short keyword phrases. steps: 2-5 numbered steps of a method or worked example, one line each. compare: two columns, items = left column, rightItems = right column, labels = [left label, right label]. flow: 2-5 boxes joined by arrows (a process or cause and effect). highlight: one big number, formula or term in items[0] with a short caption in items[1]. board: a whiteboard the narrator draws on while talking, built from `beats` (items empty); best for worked examples, calculations, derivations and cause-and-effect diagrams.",
     ),
   heading: z.string().describe("On-screen heading, under 8 words"),
   items: z.array(z.string()).describe("On-screen text for the layout: keywords and short phrases, never full sentences of narration"),
@@ -51,7 +52,10 @@ export const SceneSchema = z.object({
   labels: z.array(z.string()).describe("compare only: [left label, right label]. Empty for other layouts."),
   narration: z
     .string()
-    .describe("What the narrator says while this scene is on screen: 1-3 short spoken sentences, under 45 words. Explains the visual; does not read its text aloud word for word."),
+    .describe("What the narrator says while this scene is on screen: 1-3 short spoken sentences, under 45 words. Explains the visual; does not read its text aloud word for word. board: the beats' sentences joined in order."),
+  beats: z
+    .array(BeatSchema)
+    .describe("board only: 3-10 beats, each one spoken sentence plus the drawing that happens as it is said, building the picture step by step. Empty for other layouts."),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
@@ -135,7 +139,7 @@ Structure:
 - overview: the big picture before any detail. What this is about in plain words, why it matters, how it fits with what the learner has done and what comes next in the course, and a roadmap of the parts.
 - keyTerms: the important terms with plain definitions.
 - sections: 2-5 parts, one main idea each, in the order they build. Cover every objective. Each part has:
-  - explainer: a 3-6 scene narrated animated explainer giving the intuition. The screen shows structure (keywords, steps, a comparison, a flow, one big formula); the narration explains it in speech. Never put narration sentences on screen and never just read the screen aloud.
+  - explainer: a 3-6 scene narrated animated explainer giving the intuition. The screen shows structure (keywords, steps, a comparison, a flow, one big formula); the narration explains it in speech. Never put narration sentences on screen and never just read the screen aloud. For a calculation, derivation or cause-and-effect chain, make one scene a "board": the narrator writes each line, draws boxes and arrows, and circles or crosses out things exactly as they talk about them (one beat per sentence; refer only to ids already drawn).
   - body: the main explanation, 300-700 words. Teach, don't summarise: start from what the learner knows, state the idea, define terms, explain why it is true or how it works, show the formula or structure with every symbol explained, and connect it to earlier ideas. A learner should be able to explain the idea to someone else after reading it.
   - workedExample: a complete worked example, every step with its reason, ending with the answer and what it means. For procedures, a realistic problem; for concepts, a concrete case walked through step by step.
   - analogy: an everyday picture that makes it click, and where the analogy breaks down.
@@ -170,6 +174,14 @@ Objectives:
 ${objectives}${placeText}${planBrief ? `\n\n<lesson_plan note="the tutor's verified answer key; use the worked examples and misconceptions, never the transfer problems">\n${planBrief}\n</lesson_plan>` : ""}`;
 }
 
+/** A board scene speaks its beats; any other layout carries no beats. A board with nothing to draw falls back to bullets. */
+export function repairScene(scene: Scene): Scene {
+  if (scene.layout !== "board") return { ...scene, beats: [] };
+  const beats = repairBeats(scene.beats ?? []);
+  if (!beats.some((b) => b.action !== "none")) return { ...scene, layout: scene.items.length ? "bullets" : "title", beats: [] };
+  return { ...scene, items: [], rightItems: [], labels: [], beats, narration: boardNarration(beats) };
+}
+
 const MAX_CHECKS = 3;
 
 function repairCheck(check: Check | null | undefined): Check | null {
@@ -198,7 +210,7 @@ export function repairLesson(lesson: Lesson, unit: Unit): Lesson {
         ...s,
         id: `s${i + 1}`,
         objectiveIds: s.objectiveIds.filter((id) => valid.has(id)),
-        explainer: s.explainer.filter((sc) => sc.heading.trim() || sc.narration.trim()).slice(0, 8),
+        explainer: s.explainer.filter((sc) => sc.heading.trim() || sc.narration.trim()).slice(0, 8).map(repairScene),
         workedExample: steps.length ? { ...ex, steps } : emptyExample(),
         analogy: s.analogy?.trim() ?? "",
         pitfalls: (s.pitfalls ?? []).filter((p) => p.trim()).slice(0, 4),

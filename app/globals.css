@@ -246,6 +246,14 @@ details.card { overflow-x: auto; }
 .settings-chip { border: 1px solid rgba(255, 255, 255, 0.15); background: transparent; color: #e6e9ff; border-radius: 99px; padding: 3px 9px; font: inherit; font-size: 13px; cursor: pointer; }
 .settings-chip.on { background: #6f88ff; border-color: #6f88ff; color: #fff; }
 @media (max-width: 560px) { .now-heading { display: none; } .player .ctl { min-width: 30px; padding: 0 5px; } }
+/* Whiteboard scene: the narrator draws while talking (components/Board.tsx) */
+.scene-board { justify-content: flex-start; padding: 5.5cqw 6cqw 8.5cqw; }
+.scene-board .scene-heading { margin-bottom: 1.6cqw; }
+.board-svg { flex: 1; min-height: 0; width: 100%; overflow: visible; }
+.board-hand { font-family: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Neue", "Inter", system-ui, sans-serif; font-weight: 600; }
+.board-formula { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Cambria, Georgia, serif; font-weight: 600; letter-spacing: 0.01em; }
+.board-pen { transition: cx 0.08s linear, cy 0.08s linear; }
+
 @media (prefers-reduced-motion: reduce) { .reveal, .scene, .orb, .word, .connector, .scene-heading::after { transition: none !important; animation: none !important; } }
 
 /* Curriculum planning pipeline */
