@@ -17,6 +17,8 @@ type QuizFeedback = { questionId: string; correctIndex: number; explanation: str
 type LessonView = {
   unit: { id: string; title: string; summary: string; estimatedMinutes: number; objectives: { id: string; text: string }[] };
   demo: boolean;
+  /** Where this unit sits in the course story (orientation). */
+  why: { unit: string; module: string; course: string } | null;
   lesson: PublicLesson;
   progress: LessonProgress;
   feedback: Record<string, Feedback>;
@@ -102,6 +104,16 @@ function LessonBody({ courseId, url, view, setView }: { courseId: string; url: s
       <p className="small"><Link href={`/courses/${courseId}`}>← Back to course</Link></p>
       <p className="small muted" style={{ margin: 0 }}>Lesson · {unit.title} · about {minutesLabel(Math.max(10, Math.round(unit.estimatedMinutes / 2)))}</p>
       <h1>{lesson.title}</h1>
+      {view.why && (
+        <div className="card small course-place">
+          <p style={{ margin: 0 }}><strong>Why you&apos;re learning this:</strong> {view.why.unit}</p>
+          <details>
+            <summary className="muted">Where it fits in the course</summary>
+            <p style={{ marginBottom: 4 }}>{view.why.module}</p>
+            <p className="muted" style={{ margin: 0 }}>{view.why.course}</p>
+          </details>
+        </div>
+      )}
       {view.demo && <p className="notice">Demo content: written by hand to show the format. With an AI connected, every unit gets its own lesson.</p>}
       <div className="lesson-progress" title={`${stepsDone} of ${steps} steps`}>
         <div className="bar"><div style={{ width: `${(stepsDone / steps) * 100}%` }} /></div>

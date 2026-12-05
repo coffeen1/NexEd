@@ -265,3 +265,15 @@ details.card { overflow-x: auto; }
 .pipeline-step.done .pipeline-icon { color: var(--good); }
 .pipeline-step.failed .pipeline-icon { color: var(--warn); }
 .pipeline-step .spinner { margin-right: 0; }
+
+/* Orientation and prerequisite check (components/Orientation.tsx) */
+.orientation summary { cursor: pointer; }
+.prereq { padding: 12px 0; border-top: 1px solid var(--border); }
+.rating-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.option.option-inline { display: inline-block; width: auto; margin: 0; padding: 6px 12px; font-size: 0.85rem; }
+.catchup-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 10px 0; }
+.catchup-option { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.catchup-option p { margin: 6px 0 10px; }
+.unit-why { color: var(--text); opacity: 0.8; margin: 2px 0; }
+.module-why { margin-top: -4px; }
+.prep-banner { border-color: var(--accent); }

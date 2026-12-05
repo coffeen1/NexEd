@@ -7,6 +7,8 @@ import ReactMarkdown from "react-markdown";
 import { Quiz } from "@/components/Quiz";
 import { ClassSetup } from "@/components/ClassMaterials";
 import { ExamPrep, type ExamPrepData } from "@/components/ExamPrep";
+import { CourseOrientation, PrepBanner, type CourseLinks } from "@/components/Orientation";
+import type { PublicOrientation } from "@/src/engine/orientation";
 import { api, minutesLabel } from "@/lib/api";
 import { warmUpNarrator } from "@/lib/narrator";
 import { levelShort } from "@/lib/levels";
@@ -36,6 +38,8 @@ type Overview = {
   planning: PublicPipeline;
   /** Class courses: upcoming quizzes and exams and the study guide. */
   studyGuide: ExamPrepData | null;
+  orientation: PublicOrientation | null;
+  links: CourseLinks;
 };
 
 export default function CoursePage() {
@@ -57,8 +61,14 @@ export default function CoursePage() {
   if (!data) return <p className="muted"><span className="spinner" />Loading…</p>;
   if (data.course.class && !data.course.class.ready && !data.curriculum) return <ClassSetup courseId={courseId} onReady={load} />;
   if (data.course.status === "placement" && data.placement) return <Placement courseId={courseId} questions={data.placement.questions} onDone={load} />;
-  if (!data.curriculum || !data.progress || !data.plan) return <Planning courseId={courseId} course={data.course} initial={data.planning} onDone={load} />;
-  return <Dashboard courseId={courseId} data={data as Required<Overview> & { curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]> }} />;
+  if (!data.curriculum || !data.progress || !data.plan)
+    return (
+      <>
+        {data.links?.prepFor && <PrepBanner prepFor={data.links.prepFor} />}
+        <Planning courseId={courseId} course={data.course} initial={data.planning} onDone={load} />
+      </>
+    );
+  return <Dashboard courseId={courseId} onChange={load} data={data as Required<Overview> & { curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]> }} />;
 }
 
 function Placement({ courseId, questions, onDone }: { courseId: string; questions: Question[]; onDone: () => void }) {
@@ -187,13 +197,16 @@ function SourceList({ sources }: { sources: NonNullable<PublicPipeline["sources"
 
 const STAGE_SHORT: Record<string, string> = { evidence: "sources", guide: "study guide", research: "research", map: "knowledge map", draft: "draft", critique: "expert review", refine: "refine" };
 
-function Dashboard({ courseId, data }: { courseId: string; data: { course: Course; curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]>; profile: string; planning: PublicPipeline; studyGuide: ExamPrepData | null } }) {
+function Dashboard({ courseId, data, onChange }: { courseId: string; onChange: () => void; data: { course: Course; curriculum: Curriculum; progress: Progress; plan: NonNullable<Overview["plan"]>; profile: string; planning: PublicPipeline; studyGuide: ExamPrepData | null; orientation: PublicOrientation | null; links: CourseLinks } }) {
   const router = useRouter();
   const { curriculum, progress, plan } = data;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const units = new Map(curriculum.modules.flatMap((m) => m.units).map((u) => [u.id, u]));
   const next = plan.next ? units.get(plan.next) : undefined;
+  const moduleWhy = new Map(data.orientation?.modules.map((m) => [m.moduleId, m]) ?? []);
+  const unitWhy = new Map(data.orientation?.modules.flatMap((m) => m.units.map((u) => [u.unitId, u.why] as const)) ?? []);
+  const started = Object.values(progress.units).some((u) => u.status !== "not_started" && u.sessions > 0) || progress.totalMinutes > 0;
   // Lessons open with a narrated explainer: get the voice ready in the background.
   useEffect(() => warmUpNarrator(), []);
 
@@ -220,7 +233,9 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
             : <>Demo content: this sample course was made without an AI, so it isn&apos;t about “{data.course.request.topic}”. Connect an AI account and start a new course for a real one.</>}
         </p>
       )}
+      {data.links.prepFor && <PrepBanner prepFor={data.links.prepFor} />}
       <p className="muted">{curriculum.summary}</p>
+      <CourseOrientation courseId={courseId} orientation={data.orientation} links={data.links} started={started} onChange={onChange} />
       {data.studyGuide && (
         <ExamPrep courseId={courseId} data={data.studyGuide} busy={busy} onPractice={(id) => start({ id: "practice" }, "practice", id)} />
       )}
@@ -277,6 +292,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
           <p className="small muted" style={{ margin: 0 }}>Up next</p>
           <h3>{next.title}</h3>
           <p className="muted small">{next.summary} · {minutesLabel(next.estimatedMinutes)}</p>
+          {unitWhy.get(next.id) && <p className="small" style={{ marginTop: -4 }}><strong>Why it matters:</strong> {unitWhy.get(next.id)}</p>}
           <p style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 0 }}>
             {/* A full page load (not client navigation) so the lesson page is cross-origin isolated and the narrator can use several CPU threads. */}
             <a className="btn" href={`/courses/${courseId}/lesson/${next.id}`}>{progress.units[next.id]?.status === "in_progress" ? "Continue the lesson" : "Start the lesson"}</a>
@@ -306,6 +322,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
         <div key={m.id} className="card">
           <h3>{m.title}</h3>
           <p className="small muted">{m.summary}</p>
+          {moduleWhy.get(m.id) && <p className="small module-why"><strong>Why this module:</strong> {moduleWhy.get(m.id)!.why}</p>}
           {m.units.map((u) => {
             const status = progress.units[u.id]?.status ?? "not_started";
             const locked = status === "not_started" && !u.prerequisites.every((p) => ["completed", "skipped"].includes(progress.units[p]?.status ?? ""));
@@ -313,6 +330,7 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
               <div key={u.id} className="unit">
                 <div>
                   <div>{u.title}</div>
+                  {unitWhy.get(u.id) && <div className="small unit-why">{unitWhy.get(u.id)}</div>}
                   <div className="small muted">
                     {u.priority !== "core" && <span className="pill">{u.priority}</span>}
                     {status === "completed" && <span className="pill good">mastered</span>}

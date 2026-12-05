@@ -94,6 +94,27 @@ import {
   type PublicPipeline,
 } from "./curriculum-pipeline";
 import { gatherEvidence } from "./field-research";
+import {
+  BRIDGE_SYSTEM,
+  BridgeSchema,
+  ORIENTATION_DOC,
+  ORIENTATION_SYSTEM,
+  OrientationSchema,
+  bridgeUser,
+  gradePrereqCheck,
+  insertBridge,
+  needsCatchUp,
+  nextBridgeId,
+  orientBridge,
+  orientationUser,
+  prepCourseRequest,
+  prereqProfileNote,
+  publicOrientation,
+  recommendCatchUp,
+  repairOrientation,
+  type SavedOrientation,
+  type PrereqRating,
+} from "./orientation";
 
 import { StudyGuideSchema, type ClassAssessment, type ClassInfo, type ClassMaterial, type ClassMaterials, type SavedStudyGuide } from "../class/types";
 import { STUDY_GUIDE_SYSTEM, studyGuideUser } from "../class/prompts";
@@ -590,7 +611,142 @@ export class NexEd {
     const profile = curriculum ? await this.storage.getProfile(learnerId, courseId) : "";
     const planning = publicPipeline(await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC), !!course.class);
     const studyGuide = course.class && curriculum && progress ? await this.examPrep(learnerId, courseId, curriculum, progress) : null;
-    return { course, curriculum, progress, placement: safePlacement, plan, profile, planning, studyGuide };
+    const orientation = curriculum ? await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC) : null;
+    return { course, curriculum, progress, placement: safePlacement, plan, profile, planning, studyGuide, orientation: publicOrientation(orientation), links: await this.courseLinks(learnerId, course, orientation) };
+  }
+
+  // ---------- Orientation, prerequisite check and catch-up (orientation.ts) ----------
+
+  /** Linked courses: the course this one prepares for, and the catch-up course built for this one. */
+  private async courseLinks(learnerId: string, course: Course, o: SavedOrientation | null) {
+    const statusOf = async (id: string) => {
+      const c = await this.storage.getCourse(learnerId, id);
+      if (!c) return null;
+      const cur = await this.storage.getCurriculum(learnerId, id);
+      const prog = await this.storage.getProgress(learnerId, id);
+      return { courseId: id, title: cur?.title ?? c.request.topic, status: c.status, percent: cur && prog ? courseStats(cur, prog).percent : 0 };
+    };
+    return {
+      prepFor: course.prepFor ? await statusOf(course.prepFor.courseId) : null,
+      prepCourse: o?.catchUp?.kind === "course" ? await statusOf(o.catchUp.courseId) : null,
+    };
+  }
+
+  /**
+   * Write the course orientation and find its prerequisites (once, then
+   * cached). New courses get it right after planning; existing courses the
+   * first time their dashboard asks.
+   */
+  async ensureOrientation(learnerId: string, courseId: string) {
+    const existing = await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC);
+    if (existing) return publicOrientation(existing)!;
+    return this.withLock(`${learnerId}/${courseId}/orientation`, async () => {
+      const again = await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC);
+      if (again) return publicOrientation(again)!;
+      const course = await this.mustCourse(learnerId, courseId);
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const pipeline = await this.storage.getDoc<PipelineState>(learnerId, courseId, PIPELINE_DOC);
+      const raw = await this.llm.structured({
+        system: ORIENTATION_SYSTEM,
+        user: orientationUser(course.request, curriculum, pipeline?.analysis),
+        schema: OrientationSchema,
+        effort: "medium",
+        onUsage: await this.meter(learnerId, courseId, "orientation"),
+      });
+      const o = repairOrientation(raw, curriculum);
+      // Diagnostic questions go through the same quality gate as every quiz.
+      const items = o.prerequisites.flatMap((p) => p.questions);
+      if (items.length) {
+        const kept = new Map((await this.checkedItems(learnerId, courseId, course.request.topic, items, Math.min(items.length, o.prerequisites.length))).map((q) => [q.id, q]));
+        for (const p of o.prerequisites) p.questions = p.questions.flatMap((q) => (kept.has(q.id) ? [kept.get(q.id)!] : []));
+      }
+      const saved: SavedOrientation = { ...o, createdAt: new Date().toISOString() };
+      await this.storage.saveDoc(learnerId, courseId, ORIENTATION_DOC, saved);
+      return publicOrientation(saved)!;
+    });
+  }
+
+  /** Grade the prerequisite check, note it in the learner profile, and say what catch-up (if any) is advised. */
+  submitPrereqCheck(learnerId: string, courseId: string, ratings: Record<string, PrereqRating>, answers: PlacementAnswer[]) {
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const o = await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC);
+      if (!o) throw new NotFoundError("No prerequisite check for this course yet");
+      const results = gradePrereqCheck(o, ratings, answers);
+      const saved: SavedOrientation = { ...o, check: { results, at: new Date().toISOString() } };
+      delete saved.catchUp;
+      await this.storage.saveDoc(learnerId, courseId, ORIENTATION_DOC, saved);
+      const note = prereqProfileNote(o, results);
+      if (note) {
+        const profile = (await this.storage.getProfile(learnerId, courseId)) ?? "";
+        const kept = profile.split("\n").filter((l) => !l.startsWith("- Prerequisite check:")).join("\n").trimEnd();
+        await this.storage.saveProfile(learnerId, courseId, `${kept}\n${note}\n`);
+      }
+      return { orientation: publicOrientation(saved)!, recommended: recommendCatchUp(o, results) };
+    });
+  }
+
+  /**
+   * Act on the check: "bridge" inserts catch-up units at the start of this
+   * course, "course" builds a separate linked prerequisite course, "skip"
+   * carries on as is.
+   */
+  async catchUp(learnerId: string, courseId: string, kind: "bridge" | "course" | "skip"): Promise<{ orientation: ReturnType<typeof publicOrientation>; courseId?: string }> {
+    const o = await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC);
+    if (!o?.check) throw new ConflictError("Take the prerequisite check first.");
+    const at = new Date().toISOString();
+    if (o.catchUp && o.catchUp.kind !== "skip") return { orientation: publicOrientation(o), ...(o.catchUp.kind === "course" ? { courseId: o.catchUp.courseId } : {}) };
+    const todo = needsCatchUp(o, o.check.results).map((p) => ({ p, status: o.check!.results[p.id].status }));
+    if (kind === "skip" || !todo.length) {
+      const saved: SavedOrientation = { ...o, catchUp: { kind: "skip", at } };
+      await this.storage.saveDoc(learnerId, courseId, ORIENTATION_DOC, saved);
+      return { orientation: publicOrientation(saved) };
+    }
+    const course = await this.mustCourse(learnerId, courseId);
+    if (kind === "course") {
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const prep = await this.createCourse(learnerId, prepCourseRequest(course.request, curriculum.title, todo), false, { demo: course.demo });
+      await this.storage.saveCourse({ ...prep, prepFor: { courseId, title: curriculum.title } });
+      return this.withLock(`${learnerId}/${courseId}`, async () => {
+        const latest = (await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC)) ?? o;
+        const saved: SavedOrientation = { ...latest, catchUp: { kind: "course", courseId: prep.id, prerequisiteIds: todo.map((t) => t.p.id), at } };
+        await this.storage.saveDoc(learnerId, courseId, ORIENTATION_DOC, saved);
+        return { orientation: publicOrientation(saved), courseId: prep.id };
+      });
+    }
+    // Write the bridge outside the course lock (a long model call), then splice it in under the lock.
+    const before = await this.mustCurriculum(learnerId, courseId);
+    const moduleId = nextBridgeId(before);
+    const bridge = await this.llm.structured({
+      system: BRIDGE_SYSTEM,
+      user: bridgeUser(course.request, before, todo, moduleId),
+      schema: BridgeSchema,
+      effort: "high",
+      onUsage: await this.meter(learnerId, courseId, "orientation"),
+    });
+    if (!bridge.units.length) throw new Error("The catch-up module came back empty. Please try again.");
+    return this.withLock(`${learnerId}/${courseId}`, async () => {
+      const curriculum = await this.mustCurriculum(learnerId, courseId);
+      const latest = (await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC)) ?? o;
+      if (latest.catchUp && latest.catchUp.kind !== "skip") return { orientation: publicOrientation(latest) };
+      const next = repairCurriculum(insertBridge(curriculum, bridge, moduleId, latest)).curriculum;
+      const progress = await this.storage.getProgress(learnerId, courseId);
+      await this.storage.saveCurriculum(learnerId, courseId, next);
+      await this.storage.saveProgress(learnerId, courseId, progress ? migrateProgress(progress, next) : initialProgress(next));
+      if (course.status === "completed") await this.storage.saveCourse({ ...course, status: "active", updatedAt: at });
+      const saved: SavedOrientation = { ...orientBridge(latest, moduleId, bridge, next), catchUp: { kind: "bridge", moduleId, prerequisiteIds: todo.map((t) => t.p.id), at } };
+      await this.storage.saveDoc(learnerId, courseId, ORIENTATION_DOC, saved);
+      return { orientation: publicOrientation(saved) };
+    });
+  }
+
+  /** A unit's place in the course story, for the lesson page and the lesson writer. */
+  private async unitWhy(learnerId: string, courseId: string, unitId: string) {
+    const o = await this.storage.getDoc<SavedOrientation>(learnerId, courseId, ORIENTATION_DOC);
+    if (!o) return null;
+    const m = o.modules.find((x) => x.units.some((u) => u.unitId === unitId));
+    const unit = m?.units.find((u) => u.unitId === unitId);
+    if (!m || !unit) return null;
+    return { unit: unit.why, module: m.why, course: o.whatThisIs };
   }
 
   async startSession(learnerId: string, courseId: string, unitId: string, kind: SessionKind, opts: { assessmentId?: string } = {}): Promise<Session> {
@@ -729,6 +885,7 @@ export class NexEd {
     return {
       unit: { id: unit.id, title: unit.title, summary: unit.summary, estimatedMinutes: unit.estimatedMinutes, objectives: unit.objectives },
       demo: !!course.demo,
+      why: await this.unitWhy(learnerId, courseId, unitId),
       lesson: publicLesson(lesson),
       progress,
       feedback,
@@ -756,7 +913,7 @@ export class NexEd {
       const plan = await this.ensureLessonPlan(learnerId, courseId, request, unit);
       const raw = await this.llm.structured({
         system: LESSON_SYSTEM,
-        user: lessonUser(request, unit, plan ? lessonPlanBrief(plan, unit.objectives.map((o) => o.id)) : null, coursePlace(curriculum, unit.id)) + (await this.classGrounding(learnerId, courseId, unitQuery(unit), unit)),
+        user: lessonUser(request, unit, plan ? lessonPlanBrief(plan, unit.objectives.map((o) => o.id)) : null, { ...coursePlace(curriculum, unit.id), why: (await this.unitWhy(learnerId, courseId, unit.id))?.unit }) + (await this.classGrounding(learnerId, courseId, unitQuery(unit), unit)),
         schema: LessonSchema,
         effort: "medium",
         onUsage: await this.meter(learnerId, courseId, "lesson"),

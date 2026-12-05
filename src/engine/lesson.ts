@@ -153,7 +153,7 @@ Structure:
 Accuracy matters more than style: work every number and check every fact. If a lesson plan is given, use its worked example(s) and misconceptions (for the worked examples, pitfalls and distractors), and do NOT use its transfer problems anywhere (they are kept unseen for the tutor's mastery check). Use the learner's goal or field for examples where natural. Use objective ids exactly as given. Write for the learner's level: plain direct sentences, no filler, every term defined the first time it appears.`;
 
 /** Where the unit sits in the course, so the overview and connections can link it to its neighbours. */
-export type CoursePlace = { before: string[]; after: string[] };
+export type CoursePlace = { before: string[]; after: string[]; /** What the unit is for in the course story (orientation.ts). */ why?: string };
 
 /** The units just before and after this one in course order (up to three each way). */
 export function coursePlace(curriculum: Curriculum, unitId: string): CoursePlace {
@@ -168,10 +168,11 @@ export function lessonUser(request: CourseRequest, unit: Unit, planBrief: string
   const placeText = place && (place.before.length || place.after.length)
     ? `\nWhere it sits in the course:${place.before.length ? `\n- Comes after: ${place.before.join("; ")}` : ""}${place.after.length ? `\n- Leads into: ${place.after.join("; ")}` : ""}`
     : "";
+  const whyText = place?.why ? `\nWhat this unit is for in the course: ${place.why} (open the big-picture overview by making this purpose clear)` : "";
   return `Course: ${request.topic} (learner: ${request.currentLevel} → ${request.targetLevel}${request.goal ? `; goal: ${request.goal}` : ""}${request.background ? `; background: ${request.background}` : ""})
 Unit ${unit.id}: ${unit.title}: ${unit.summary}${unit.domain ? `\nKind of material: ${unit.domain}` : ""}
 Objectives:
-${objectives}${placeText}${planBrief ? `\n\n<lesson_plan note="the tutor's verified answer key; use the worked examples and misconceptions, never the transfer problems">\n${planBrief}\n</lesson_plan>` : ""}`;
+${objectives}${placeText}${whyText}${planBrief ? `\n\n<lesson_plan note="the tutor's verified answer key; use the worked examples and misconceptions, never the transfer problems">\n${planBrief}\n</lesson_plan>` : ""}`;
 }
 
 /** A board scene speaks its beats; any other layout carries no beats. A board with nothing to draw falls back to bullets. */

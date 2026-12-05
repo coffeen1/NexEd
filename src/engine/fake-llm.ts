@@ -9,6 +9,7 @@ import { fakeLesson } from "./fake-lesson";
 import { CRITIQUE_SYSTEM, MAP_SYSTEM, REFINE_SYSTEM, RESEARCH_SYSTEM, type Critique, type DomainAnalysis, type KnowledgeGraph } from "./curriculum-pipeline";
 import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
 import { STUDY_GUIDE_SYSTEM } from "../class/prompts";
+import { BRIDGE_SYSTEM, ORIENTATION_SYSTEM, type Bridge, type Orientation } from "./orientation";
 import { sampleClassCurriculum, sampleGuide } from "../class/sample";
 import { SAMPLE_BOND_LESSON } from "../class/sample-lesson";
 
@@ -45,6 +46,8 @@ export class FakeLLM implements LLM {
     else if (system === LESSON_SYSTEM) value = fakeLesson(user);
     else if (system === VERIFY_SYSTEM) value = fakeVerification(user);
     else if (system === ITEM_CHECK_SYSTEM) value = fakeItemCheck(user);
+    else if (system === ORIENTATION_SYSTEM) value = fakeOrientation(user);
+    else if (system === BRIDGE_SYSTEM) value = fakeBridge(user);
     else throw new Error("FakeLLM: unknown structured prompt");
     return schema.parse(value) as z.infer<S>;
   }
@@ -140,6 +143,80 @@ function fakeCheck(user: string): UnitCheck {
 }
 
 /** The fake quizzes always key the first option, so the fake solver answers 0. */
+/** Orientation for whatever curriculum is in the prompt, with two demo prerequisites. */
+function fakeOrientation(user: string): Orientation {
+  const modules: Orientation["modules"] = [];
+  for (const line of user.split("\n")) {
+    const m = line.match(/^Module (\S+): (.+?):/);
+    if (m) modules.push({ moduleId: m[1], why: `This module (${m[2]}) gives you the tools the next one builds on.`, units: [] });
+    const u = line.match(/^\s+Unit (\S+): (.+?):/);
+    if (u && modules.length) modules[modules.length - 1].units.push({ unitId: u[1], why: `You learn ${u[2].toLowerCase()} here because later units use it on real deals.` });
+  }
+  const first = modules[0]?.units[0]?.unitId ?? "m1u1";
+  const second = modules[0]?.units[1]?.unitId ?? first;
+  return {
+    whatThisIs: "This course teaches you to judge whether a property is worth buying, the way a professional investor does: from the cash it produces, how it is valued, and how the loan changes the risk.",
+    bigPicture: "First you learn how a property makes money (net operating income). Then you turn that income into a value (cap rates). Finally you add debt and see how lenders size loans and how leverage raises both returns and risk. Each step uses the one before, and the module projects have you underwrite real-looking deals.",
+    modules,
+    prerequisites: [
+      {
+        id: "p1",
+        name: "Percentages and ratios",
+        needed: "Turn a percentage into a decimal, take a percentage of a number, and divide one amount by another to get a rate.",
+        why: "Every unit computes rates: vacancy, cap rates, loan-to-value.",
+        usedIn: [first, second],
+        levelNeeded: "beginner",
+        hoursToLearn: 2,
+        questions: [
+          { id: "p1q1", prompt: "What is 5% of $240,000?", options: ["$12,000", "$1,200", "$48,000", "$120,000"], correctIndex: 0 },
+          { id: "p1q2", prompt: "A property earns $90,000 a year and costs $1,500,000. What is the income as a percentage of the price?", options: ["6%", "0.6%", "16.7%", "60%"], correctIndex: 0 },
+        ],
+      },
+      {
+        id: "p2",
+        name: "Spreadsheet basics",
+        needed: "Enter numbers, write simple formulas that refer to other cells, and copy a formula down a column.",
+        why: "The projects ask you to underwrite deals in a spreadsheet.",
+        usedIn: [second],
+        levelNeeded: "beginner",
+        hoursToLearn: 3,
+        questions: [
+          { id: "p2q1", prompt: "Cell A1 holds 100 and B1 holds 20. What does the formula =A1-B1 show?", options: ["80", "120", "A1-B1", "2000"], correctIndex: 0 },
+          { id: "p2q2", prompt: "You copy =A1*2 from B1 down to B2. What formula is in B2?", options: ["=A2*2", "=A1*2", "=B1*2", "=A2*3"], correctIndex: 0 },
+        ],
+      },
+    ],
+  };
+}
+
+function fakeBridge(user: string): Bridge {
+  const prefix = user.match(/Id prefix: (\S+)/)?.[1] ?? "b1";
+  const ids = [...new Set([...user.matchAll(/^- \[(p\d+)\] ([^(]+)/gm)].map((m) => `${m[1]}|${m[2].trim()}`))];
+  return {
+    title: "Catch-up: what this course assumes",
+    summary: "A short bridge that fills in the basics the course relies on, using its own examples.",
+    units: ids.map((entry, i) => {
+      const [pid, name] = entry.split("|");
+      const id = `${prefix}u${i + 1}`;
+      return {
+        id,
+        title: name,
+        summary: `${name}, just enough for this course, practised on property numbers.`,
+        objectives: [
+          { id: `${id}o1`, text: `Use ${name.toLowerCase()} on a property example` },
+          { id: `${id}o2`, text: `Explain where the course relies on ${name.toLowerCase()}` },
+        ],
+        prerequisites: i > 0 ? [`${prefix}u${i}`] : [],
+        estimatedMinutes: 30,
+        priority: "core" as const,
+        domain: "math_procedural" as const,
+        alreadyKnown: false,
+        covers: [pid],
+      };
+    }),
+  };
+}
+
 function fakeItemCheck(user: string): ItemCheck {
   return { items: [...user.matchAll(/^\[([^\]]+)\]/gm)].map((m) => ({ id: m[1], answerIndex: 0, ambiguous: false })) };
 }
