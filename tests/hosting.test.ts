@@ -10,6 +10,8 @@ test("access gate: open locally, locked with a password, closed when hosted with
   assert.equal(gateState({ password: "pw", hosted: true }), "locked");
   assert.equal(gateState({ password: undefined, hosted: true }), "misconfigured");
   assert.equal(gateState({ password: "", hosted: true }), "misconfigured");
+  assert.equal(gateState({ password: undefined, hosted: true, demo: true }), "open", "a hosted demo costs nothing, so it can be shared by link");
+  assert.equal(gateState({ password: "pw", hosted: true, demo: true }), "locked");
 });
 
 test("access gate: cookie proves the password without containing it", async () => {
@@ -40,4 +42,44 @@ test("folder storage on a key-value store keeps the self-hosted folder layout", 
     "learners/local/courses/c1/profile.md",
   ]);
   assert.throws(() => storage.getCourse("../x", "c1"), /Invalid id/);
+});
+
+test("pasted Claude keys are format-checked, verified with Anthropic, and masked", async () => {
+  const { verifyAnthropicKey, InvalidKeyError } = await import("../src/providers/anthropic-key");
+  const { maskKey } = await import("../src/providers/settings");
+  const good = "sk-ant-api03-" + "a".repeat(40);
+  let calls = 0;
+  const ok = { models: { list: async () => { calls++; return {}; } } } as never;
+  await verifyAnthropicKey(good, ok);
+  assert.equal(calls, 1);
+  await assert.rejects(verifyAnthropicKey("sk-proj-abc", ok), InvalidKeyError);
+  assert.equal(calls, 1, "malformed keys never reach the API");
+  const Anthropic = (await import("@anthropic-ai/sdk")).default;
+  const rejecting = { models: { list: async () => { throw new Anthropic.AuthenticationError(401, undefined, "bad", new Headers()); } } } as never;
+  await assert.rejects(verifyAnthropicKey(good, rejecting), /didn't accept that key/);
+  assert.equal(maskKey(good), "sk-ant-…aaaa");
+  assert.ok(!maskKey(good).includes("a".repeat(10)));
+});
+
+test("the Claude model reads the saved key on each call, and a server key wins", async () => {
+  const { KeyedAnthropicLLM } = await import("../src/providers/anthropic-key");
+  const { SettingsStore } = await import("../src/providers/settings");
+  const store = new SettingsStore(new MemoryDocStore());
+  const llm = new KeyedAnthropicLLM(store) as unknown as { llm(): Promise<unknown>; cached: { key?: string } | null };
+  const saved = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  try {
+    await store.update((s) => { s.anthropic = { apiKey: "sk-ant-one", addedAt: "" }; });
+    await llm.llm();
+    assert.equal(llm.cached?.key, "sk-ant-one");
+    await store.update((s) => { s.anthropic = { apiKey: "sk-ant-two", addedAt: "" }; });
+    await llm.llm();
+    assert.equal(llm.cached?.key, "sk-ant-two", "a newly saved key takes effect without a restart");
+    process.env.ANTHROPIC_API_KEY = "sk-ant-env";
+    await llm.llm();
+    assert.equal(llm.cached?.key, undefined, "the server's ANTHROPIC_API_KEY takes priority");
+  } finally {
+    if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = saved;
+  }
 });

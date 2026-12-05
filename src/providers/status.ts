@@ -21,7 +21,7 @@ export type StatusInputs = {
   chatgptAllowed: boolean;
 };
 
-export const NO_AI_MESSAGE = "Connect your ChatGPT plan or an Anthropic API key on the AI account page to start learning.";
+export const NO_AI_MESSAGE = "Connect your ChatGPT plan or paste a Claude API key on the AI account page to start learning.";
 
 export function aiStatusFrom({ settings, demoMode, anthropicCredentials, chatgptAllowed }: StatusInputs): AIStatus {
   if (settings.provider === "chatgpt") {

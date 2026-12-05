@@ -25,8 +25,8 @@ npm run dev                     # http://localhost:3000
 
 Open **AI account** in the top bar to choose what powers the tutor:
 
+- **Claude API key**: paste it on the AI account page (NexEd checks it with Anthropic before saving), or set `ANTHROPIC_API_KEY` in `.env.local` / run `ant auth login`. Billed per token.
 - **ChatGPT Plus or Pro**: click *Continue with ChatGPT*, sign in on openai.com and approve plan usage. NexEd then runs on your ChatGPT plan through OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) flow (OAuth with PKCE; no API key, and tokens stay in `data/settings/provider.json`). Usage counts against your plan's limits and shows as $0 in cost tracking. Open NexEd on the machine it runs on, since OpenAI redirects back to `127.0.0.1`. OpenAI allows this for open-source and self-hosted apps only, so it is turned off when `NEXED_HOSTED=1`.
-- **Anthropic API**: `ant auth login` (Claude Console) or `ANTHROPIC_API_KEY`, billed per token.
 - **Claude Pro or Max can't be connected.** Anthropic doesn't allow third-party apps to offer Claude.ai login or use subscription plan limits ([policy](https://code.claude.com/docs/en/legal-and-compliance)), so Claude access goes through the API.
 
 You can switch at any time; courses and memory are unaffected.
@@ -71,12 +71,12 @@ You can also read the profile, journal and plan in the app from a course's **Mem
 
 1. Import the repo in Vercel (framework: Next.js, production branch: `main`). Pushes to `main` deploy to production and every pull request gets a preview URL.
 2. In the project's **Storage** tab, create a **Blob** store with **Private** access and connect it to the project. NexEd then keeps the memory folder there (same layout as `data/`), because a serverless disk doesn't persist.
-3. In **Settings → Environment Variables**, add:
-   - `ANTHROPIC_API_KEY`: your Claude API key.
-   - `NEXED_ACCESS_PASSWORD`: a password you share with testers. Every page and API call asks for it once (remembered for 30 days). Hosted deployments without it refuse all requests, so nobody can spend your AI credits by finding the URL.
+3. Pick how it gets its AI, in **Settings → Environment Variables**:
+   - **UI prototyping (free):** `NEXED_FAKE_LLM=1`. Every course uses canned sample content, so no AI is billed and the site can stay open to anyone with the link (add `NEXED_ACCESS_PASSWORD` if you'd rather not).
+   - **Real tutoring:** `NEXED_ACCESS_PASSWORD` (a password you share with testers; every page asks for it once and remembers it for 30 days), then paste a Claude API key on the app's **AI account** page, or set `ANTHROPIC_API_KEY` here. Hosted deployments with no password and no demo mode refuse all requests, so nobody can spend your AI credits by finding the URL.
 4. Redeploy.
 
-On Vercel, hosted mode is on automatically (`VERCEL=1`, or set `NEXED_HOSTED=1` elsewhere): ChatGPT plan sign-in is off and the access password is required. Everyone who knows the password shares one learner, which is fine for a prototype; real accounts come with Auth.js (see `docs/ARCHITECTURE.md`).
+On Vercel, hosted mode is on automatically (`VERCEL=1`, or set `NEXED_HOSTED=1` elsewhere): ChatGPT plan sign-in is off (OpenAI only allows it for apps you run yourself, and it redirects to `127.0.0.1`). Everyone who can open the site shares one learner, which is fine for a prototype; real accounts come with Auth.js (see `docs/ARCHITECTURE.md`).
 
 ## How it works
 

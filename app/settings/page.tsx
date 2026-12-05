@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 type Settings = {
   provider: "anthropic" | "chatgpt";
   status: { ready: boolean; demo: boolean; problem: string | null };
-  anthropic: { apiKeySet: boolean; model: string; demoMode: boolean };
+  anthropic: { apiKeySet: boolean; model: string; demoMode: boolean; keySource: "server" | "app" | null; savedKey: string | null; canSaveKey: boolean };
   chatgpt: { allowed: boolean; connected: boolean; email: string | null; model: string | null; connectedAt: string | null };
 };
 type Model = { slug: string; displayName: string };
@@ -18,6 +18,8 @@ function SettingsPage() {
   const [models, setModels] = useState<Model[] | null>(null);
   const [error, setError] = useState(params.get("error") ?? "");
   const [busy, setBusy] = useState(false);
+  const [keyInput, setKeyInput] = useState("");
+  const [keySaved, setKeySaved] = useState(false);
 
   useEffect(() => {
     api<Settings>("/api/settings").then(setS, (e) => setError(e.message));
@@ -32,6 +34,37 @@ function SettingsPage() {
     setError("");
     try {
       setS(await api<Settings>("/api/settings", body, "PATCH"));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveKey(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setKeySaved(false);
+    try {
+      await api("/api/settings/anthropic-key", { apiKey: keyInput });
+      setKeyInput("");
+      setKeySaved(true);
+      setS(await api<Settings>("/api/settings"));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeKey() {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/settings/anthropic-key", {}, "DELETE");
+      setKeySaved(false);
+      setS(await api<Settings>("/api/settings"));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -66,7 +99,7 @@ function SettingsPage() {
             ? `Status: ready, using ${s.provider === "chatgpt" ? "ChatGPT" : "the Anthropic API"}.`
             : s.provider === "chatgpt"
               ? `Status: not ready. ${s.status.problem ?? ""}`
-              : "Status: no AI connected yet. Connect ChatGPT or add an Anthropic API key below."}
+              : "Status: no AI connected yet. Pick one option below; it takes about a minute."}
       </p>
       {params.get("connected") && !error && <p className="pill">ChatGPT connected{c.email ? ` as ${c.email}` : ""}.</p>}
       {error && <p className="error">{error}</p>}
@@ -121,18 +154,59 @@ function SettingsPage() {
 
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <h3 style={{ margin: 0 }}>Anthropic API (Claude)</h3>
+          <h3 style={{ margin: 0 }}>Claude API key</h3>
           {s.provider === "anthropic" && (s.anthropic.apiKeySet || s.anthropic.demoMode) && <span className="pill" style={{ flex: "none", width: "auto" }}>In use</span>}
         </div>
-        <p className="small muted">Model: {s.anthropic.model}. Billed per token to your Claude Console account.</p>
-        <p className="small">
-          {s.anthropic.demoMode
-            ? "Demo mode is on (NEXED_FAKE_LLM=1): instead of Claude, a stand-in returns the same sample real-estate content for every course. Restart with plain `npm run dev` to turn it off."
-            : s.anthropic.apiKeySet
-              ? "Credentials found."
-              : "Not connected: no ANTHROPIC_API_KEY set. Add a key to .env.local (or run `ant auth login`), then restart NexEd."}
-        </p>
-        {s.provider !== "anthropic" && (
+        <p className="small muted">Pay as you go with a Claude API key (model: {s.anthropic.model}). Billed per token to your Claude Console account.</p>
+        {s.anthropic.demoMode ? (
+          <p className="small">
+            Demo mode is on (NEXED_FAKE_LLM=1): instead of Claude, a stand-in returns the same sample real-estate content for every course.
+          </p>
+        ) : s.anthropic.keySource === "server" ? (
+          <p className="small">Using the API key set on the server.</p>
+        ) : s.anthropic.savedKey ? (
+          <div className="row" style={{ alignItems: "center", gap: 8 }}>
+            <p className="small" style={{ margin: 0 }}>
+              {keySaved ? "Key saved and working: " : "Key saved: "}
+              <code>{s.anthropic.savedKey}</code>
+            </p>
+            <button className="btn btn-small btn-ghost" disabled={busy} onClick={removeKey}>
+              Remove key
+            </button>
+          </div>
+        ) : !s.anthropic.canSaveKey ? (
+          <p className="small">This NexEd is open to anyone with the link, so it won&apos;t store an API key. The owner can set an access password first.</p>
+        ) : (
+          <form onSubmit={saveKey}>
+            <ol className="small" style={{ paddingLeft: 18 }}>
+              <li>
+                Open{" "}
+                <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">
+                  Claude Console → API keys
+                </a>{" "}
+                and click <strong>Create key</strong> (add a few dollars of credit under Billing if you haven&apos;t).
+              </li>
+              <li>Paste it here. NexEd checks it works before saving it.</li>
+            </ol>
+            <div className="row" style={{ gap: 8 }}>
+              <input
+                type="password"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                placeholder="sk-ant-…"
+                aria-label="Claude API key"
+                autoComplete="off"
+                spellCheck={false}
+                style={{ flex: 1, minWidth: 220 }}
+              />
+              <button className="btn" type="submit" disabled={busy || !keyInput.trim()} style={{ flex: "none" }}>
+                {busy ? "Checking…" : "Save key"}
+              </button>
+            </div>
+            <p className="small muted">The key stays on the NexEd server and is never shown again in full.</p>
+          </form>
+        )}
+        {s.provider !== "anthropic" && (s.anthropic.apiKeySet || s.anthropic.demoMode) && (
           <button className="btn" disabled={busy} onClick={() => save({ provider: "anthropic" })}>
             Use Anthropic API
           </button>
@@ -143,7 +217,7 @@ function SettingsPage() {
         <h3 style={{ marginTop: 0 }}>What about Claude Pro or Max?</h3>
         <p className="small muted">
           Anthropic doesn&apos;t allow other apps to sign in with Claude.ai or use Pro, Max or Team plan limits, so NexEd can&apos;t connect a Claude subscription.
-          Use an Anthropic API key or `ant auth login` (Claude Console) instead.
+          Use a Claude API key above instead.
         </p>
       </div>
     </>
