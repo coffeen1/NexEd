@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
+import { levelShort } from "@/lib/levels";
 import type { UsageTotals } from "@/src/engine/usage";
 import type { Course, Curriculum, PlacementResult, Progress, Session, Unit } from "@/src/engine/types";
 
@@ -36,7 +37,13 @@ export default function CoursePage() {
     load();
   }, [load]);
 
-  if (error) return <p className="error">{error}</p>;
+  if (error)
+    return (
+      <>
+        <p className="error">{error}</p>
+        <p><Link href="/">← All courses</Link></p>
+      </>
+    );
   if (!data) return <p className="muted"><span className="spinner" />Loading…</p>;
   if (data.course.status === "placement" && data.placement) return <Placement courseId={courseId} questions={data.placement.questions} onDone={load} />;
   if (!data.curriculum || !data.progress || !data.plan) return <Planning courseId={courseId} course={data.course} onDone={load} />;
@@ -77,7 +84,7 @@ function Planning({ courseId, course, onDone }: { courseId: string; course: Cour
     <div className="card">
       <h1>Designing your curriculum</h1>
       <p className="muted">
-        {course.request.topic}: {course.request.currentLevel} → {course.request.targetLevel}
+        {course.request.topic}: {levelShort(course.request.currentLevel)} → {levelShort(course.request.targetLevel)}
       </p>
       {error ? (
         <>
@@ -115,12 +122,17 @@ function Dashboard({ courseId, data }: { courseId: string; data: { course: Cours
   return (
     <>
       <h1>{curriculum.title}</h1>
+      {data.course.demo && (
+        <p className="notice">
+          Demo content: this sample course was made without an AI, so it isn&apos;t about “{data.course.request.topic}”. Connect an AI account and start a new course for a real one.
+        </p>
+      )}
       <p className="muted">{curriculum.summary}</p>
       <div className="card">
         <div className="bar"><div style={{ width: `${plan.stats.percent}%` }} /></div>
         <p className="small muted" style={{ marginBottom: 0 }}>
           {plan.stats.unitsDone}/{plan.stats.unitsTotal} units · {plan.stats.objectivesHeld}/{plan.stats.objectivesTotal} objectives mastered · about {minutesLabel(plan.stats.remainingMinutes)} left
-          {" "}(~{Math.max(1, Math.ceil(plan.stats.remainingMinutes / 60 / data.course.request.hoursPerWeek))} week(s) at {data.course.request.hoursPerWeek} h/week)
+          {" "}({weeksLabel(plan.stats.remainingMinutes, data.course.request.hoursPerWeek)} at {data.course.request.hoursPerWeek} h/week)
         </p>
       </div>
 
@@ -329,3 +341,8 @@ function RevisePlan({ courseId }: { courseId: string }) {
 
 const usd = (n: number) => (n < 0.01 && n > 0 ? "<$0.01" : `$${n.toFixed(2)}`);
 const tokens = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
+function weeksLabel(minutes: number, hoursPerWeek: number) {
+  const w = Math.max(1, Math.ceil(minutes / 60 / hoursPerWeek));
+  return `~${w} week${w === 1 ? "" : "s"}`;
+}

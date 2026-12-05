@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { loadConfig } from "@anthropic-ai/sdk/core/credentials";
 import path from "node:path";
 import { FakeLLM } from "./engine/fake-llm";
 import { AnthropicLLM, type LLM } from "./engine/llm";
@@ -7,6 +8,7 @@ import { FileStorage } from "./storage/file-storage";
 import { ChatGPTAuthError, isChatGPTSignInAllowed, type PendingSignIn } from "./providers/chatgpt-auth";
 import { ChatGPTLLM, ChatGPTTokens, ChatGPTUsageLimitError } from "./providers/chatgpt-llm";
 import { ProviderRouter } from "./providers/router";
+import { aiStatusFrom, NoAIAccountError, type AIStatus } from "./providers/status";
 import { SettingsStore } from "./providers/settings";
 import { LocalIdentity, UnauthorizedError, type Identity } from "./platform/identity";
 import { QuotaExceededError } from "./platform/entitlements";
@@ -33,13 +35,41 @@ export function providers(): Providers {
 export function app(): NexEd {
   if (!g.__nexed) {
     const storage = new FileStorage(dataDir());
-    const anthropic: LLM = process.env.NEXED_FAKE_LLM === "1" ? new FakeLLM() : new AnthropicLLM();
+    const anthropic: LLM = isDemoMode() ? new FakeLLM() : new AnthropicLLM();
     const { settings, tokens } = providers();
     // Hosted installs can't use plan sign-in without OpenAI's approval, so they stay on the API.
     const chatgpt: LLM = isChatGPTSignInAllowed() ? new ChatGPTLLM(tokens) : anthropic;
-    g.__nexed = new NexEd(storage, new ProviderRouter(settings, { anthropic, chatgpt }));
+    g.__nexed = new NexEd(
+      storage,
+      new ProviderRouter(settings, { anthropic, chatgpt }, async () => {
+        const status = await aiStatus();
+        if (!status.ready) throw new NoAIAccountError(status.problem ?? undefined);
+      }),
+    );
   }
   return g.__nexed;
+}
+
+export const isDemoMode = () => process.env.NEXED_FAKE_LLM === "1";
+
+/** An API key, auth token, or a Claude Console profile from `ant auth login`. */
+export async function hasAnthropicCredentials(): Promise<boolean> {
+  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return true;
+  try {
+    return (await loadConfig()) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Is there a real AI (or explicit demo mode) behind this install right now? */
+export async function aiStatus(): Promise<AIStatus> {
+  return aiStatusFrom({
+    settings: await providers().settings.get(),
+    demoMode: isDemoMode(),
+    anthropicCredentials: await hasAnthropicCredentials(),
+    chatgptAllowed: isChatGPTSignInAllowed(),
+  });
 }
 
 /** Self-hosted mode has a single learner. A hosted build plugs its auth provider in here. */
@@ -51,6 +81,7 @@ export async function currentLearnerId(req?: Request): Promise<string> {
 
 /** Turn any error into a JSON response with a message a learner can act on. */
 export function describeError(e: unknown): { status: number; message: string } {
+  if (e instanceof NoAIAccountError) return { status: 428, message: e.message };
   if (e instanceof NotFoundError) return { status: 404, message: e.message };
   if (e instanceof UnauthorizedError) return { status: 401, message: e.message || "Please sign in." };
   if (e instanceof QuotaExceededError) return { status: 402, message: e.message };

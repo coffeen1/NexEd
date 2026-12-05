@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AIStatusBanner } from "@/components/AIStatusBanner";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -24,6 +25,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </Link>
           </nav>
         </header>
+        <AIStatusBanner />
         <main className="container">{children}</main>
       </body>
     </html>

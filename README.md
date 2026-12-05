@@ -31,7 +31,7 @@ Open **AI account** in the top bar to choose what powers the tutor:
 
 You can switch at any time; courses and memory are unaffected.
 
-Try it without an API key (canned demo responses):
+Without an AI account connected, NexEd won't create courses: it points you to **AI account** instead. To click through the app with no account at all, demo mode serves the same sample real-estate course whatever topic you enter, with a banner saying so (and courses made this way are marked "Demo content"):
 
 ```bash
 NEXED_FAKE_LLM=1 npm run dev

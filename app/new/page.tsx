@@ -1,11 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useAIStatus } from "@/lib/ai-status";
 import { api } from "@/lib/api";
+import { LEVEL_LABELS as LABELS } from "@/lib/levels";
 import { LEVELS, type Course } from "@/src/engine/types";
-
-const LABELS: Record<string, string> = { none: "Complete beginner (never studied it)", beginner: "Beginner", intermediate: "Intermediate", advanced: "Advanced", expert: "Expert" };
 
 export default function NewCourse() {
   const router = useRouter();
@@ -13,9 +14,12 @@ export default function NewCourse() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
+  const status = useAIStatus();
+  const levelProblem = LEVELS.indexOf(form.targetLevel as (typeof LEVELS)[number]) <= LEVELS.indexOf(form.currentLevel as (typeof LEVELS)[number]) ? "Pick a target level above your current level." : "";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (levelProblem) return setError(levelProblem);
     setBusy(true);
     setError("");
     try {
@@ -27,9 +31,26 @@ export default function NewCourse() {
     }
   }
 
+  if (status && !status.ready)
+    return (
+      <div className="card">
+        <h1>Connect an AI account first</h1>
+        <p>NexEd needs an AI to write your placement quiz, plan your curriculum and tutor you, and none is connected yet.</p>
+        <p className="small muted">{status.problem}</p>
+        <p>
+          <Link href="/settings" className="btn">Set up AI account</Link>
+        </p>
+      </div>
+    );
+
   return (
     <form onSubmit={submit} className="card">
       <h1>What do you want to learn?</h1>
+      {status?.demo && (
+        <p className="notice">
+          Demo mode: whatever you type, you&apos;ll get the same sample real-estate course. Connect an AI account for a real one.
+        </p>
+      )}
       <label htmlFor="topic">Topic</label>
       <input id="topic" required minLength={2} placeholder="e.g. Real estate finance" value={form.topic} onChange={(e) => set("topic", e.target.value)} />
       <div className="row">
@@ -62,9 +83,10 @@ export default function NewCourse() {
         <input type="checkbox" style={{ width: "auto" }} checked={form.placement} onChange={(e) => set("placement", e.target.checked)} />
         Take a short placement quiz first so the plan skips what I already know (recommended)
       </label>
+      {levelProblem && <p className="small" style={{ color: "var(--warn)" }}>{levelProblem}</p>}
       {error && <p className="error">{error}</p>}
       <p>
-        <button className="btn" disabled={busy}>
+        <button className="btn" disabled={busy || !status || !!levelProblem}>
           {busy ? (<><span className="spinner" />{form.placement ? "Writing your placement quiz…" : "Creating…"}</>) : "Continue"}
         </button>
       </p>

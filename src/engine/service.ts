@@ -150,15 +150,16 @@ export class NexEd {
     return c;
   }
 
-  async createCourse(learnerId: string, request: CourseRequest, withPlacement: boolean): Promise<Course> {
+  async createCourse(learnerId: string, request: CourseRequest, withPlacement: boolean, opts: { demo?: boolean } = {}): Promise<Course> {
     const now = new Date().toISOString();
-    const course: Course = { id: shortId(), learnerId, request, status: withPlacement ? "placement" : "planning", createdAt: now, updatedAt: now };
-    await this.storage.saveCourse(course);
+    const course: Course = { id: shortId(), learnerId, request, status: withPlacement ? "placement" : "planning", ...(opts.demo ? { demo: true } : {}), createdAt: now, updatedAt: now };
+    // Write the quiz before the course so a failed model call doesn't leave a half-made course on the home page.
     if (withPlacement) {
       const raw = await this.llm.structured({ system: PLACEMENT_SYSTEM, user: placementUser(request), schema: PlacementQuizSchema, effort: "medium", onUsage: await this.meter(learnerId, course.id, "placement") });
       const quiz = { questions: await this.checkedItems(learnerId, course.id, request.topic, raw.questions, 6) };
       await this.storage.savePlacement(learnerId, course.id, { quiz });
     }
+    await this.storage.saveCourse(course);
     return course;
   }
 

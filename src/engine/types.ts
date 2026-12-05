@@ -10,14 +10,14 @@ export const LEVELS = ["none", "beginner", "intermediate", "advanced", "expert"]
 export type Level = (typeof LEVELS)[number];
 
 export const CourseRequestSchema = z.object({
-  topic: z.string().min(2).max(200),
+  topic: z.string().trim().min(2).max(200),
   currentLevel: z.enum(LEVELS),
   targetLevel: z.enum(LEVELS),
   hoursPerWeek: z.number().min(0.5).max(80),
   /** Why the learner wants this. Shapes examples and priorities. */
-  goal: z.string().max(1000).default(""),
+  goal: z.string().trim().max(1000).default(""),
   /** Free-text description of what the learner already knows. */
-  background: z.string().max(2000).default(""),
+  background: z.string().trim().max(2000).default(""),
 });
 export type CourseRequest = z.infer<typeof CourseRequestSchema>;
 
@@ -151,6 +151,8 @@ export type Course = {
   status: CourseStatus;
   /** Hidden from the course list; nothing is deleted. */
   archived?: boolean;
+  /** Made by the offline demo model: sample content, not a real course for this topic. */
+  demo?: boolean;
   createdAt: string;
   updatedAt: string;
 };
