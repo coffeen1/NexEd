@@ -115,7 +115,7 @@ test("the tutor session after a lesson is told what was missed and not to re-lec
   }, spy as unknown as FakeLLM);
 });
 
-const part = { explainer: [], objectiveIds: [] as string[], workedExample: { title: "", problem: "", steps: [], result: "" }, analogy: "", pitfalls: [], inPractice: "" };
+const part = { keyIdea: "", explainer: [], objectiveIds: [] as string[], workedExample: { title: "", problem: "", steps: [], result: "" }, analogy: "", pitfalls: [], inPractice: "" };
 
 test("repairLesson drops unknown objectives and turns broken choice checks into own-words checks", () => {
   const unit = { id: "u", title: "U", summary: "", objectives: [{ id: "o1", text: "x" }], prerequisites: [], estimatedMinutes: 10, priority: "core" as const, alreadyKnown: false };
@@ -168,6 +168,32 @@ test("lessons explain first: big picture, full explanations and worked examples,
     // The class demo lesson follows the same shape.
     const stored = (await storage.getDoc<Lesson>("local", courseId, "lessons/m1u1"))!;
     assert.equal(stored.format, LESSON_FORMAT);
+  });
+});
+
+test("lessons are organised: a key idea and subheadings in every part", async () => {
+  await withCourse(async (nexed, _storage, courseId) => {
+    const { lesson } = await nexed.lesson("local", courseId, "m1u1");
+    for (const s of lesson.sections) {
+      assert.ok(s.keyIdea.length > 20, `part "${s.heading}" states its key idea`);
+      assert.ok((s.body.match(/^### /gm) ?? []).length >= 2, `part "${s.heading}" is broken up with subheadings`);
+    }
+  });
+});
+
+test("a lesson in the previous format is kept, and rewriting it on request uses the new format and clears its answers", async () => {
+  await withCourse(async (nexed, storage, courseId) => {
+    await nexed.lesson("local", courseId, "m1u1");
+    const stored = (await storage.getDoc<Lesson>("local", courseId, "lessons/m1u1"))!;
+    await storage.saveDoc("local", courseId, "lessons/m1u1", { ...stored, format: 2, title: "Old lesson" });
+    await nexed.markLessonRead("local", courseId, "m1u1", "s2");
+    const kept = await nexed.lesson("local", courseId, "m1u1");
+    assert.equal(kept.lesson.title, "Old lesson");
+    assert.equal(kept.lesson.format, 2);
+    const fresh = await nexed.rewriteLesson("local", courseId, "m1u1");
+    assert.equal(fresh.lesson.format, LESSON_FORMAT);
+    assert.notEqual(fresh.lesson.title, "Old lesson");
+    assert.deepEqual(fresh.progress.read ?? {}, {});
   });
 });
 
