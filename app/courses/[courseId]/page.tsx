@@ -233,7 +233,7 @@ function Dashboard({ courseId, data, onChange }: { courseId: string; onChange: (
             : <>Demo content: this sample course was made without an AI, so it isn&apos;t about “{data.course.request.topic}”. Connect an AI account and start a new course for a real one.</>}
         </p>
       )}
-      {data.links.prepFor && <PrepBanner prepFor={data.links.prepFor} />}
+      {data.links?.prepFor && <PrepBanner prepFor={data.links.prepFor} />}
       <p className="muted">{curriculum.summary}</p>
       <CourseOrientation courseId={courseId} orientation={data.orientation} links={data.links} started={started} onChange={onChange} />
       {data.studyGuide && (

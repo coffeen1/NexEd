@@ -24,6 +24,14 @@ import { QuotaExceededError } from "./platform/entitlements";
 type Providers = { settings: SettingsStore; tokens: ChatGPTTokens; pending: Map<string, PendingSignIn> };
 const g = globalThis as unknown as { __nexed?: NexEd; __providers?: Providers };
 
+/**
+ * In development the cache survives hot reloads (so a sign-in in progress
+ * isn't lost), but an object built from a class the reload replaced is stale:
+ * without this, `git pull` with the dev server running keeps serving old
+ * server code to new pages. Production never hot-reloads, so it keeps the cache.
+ */
+const stale = (o: object | undefined, cls: abstract new (...args: never[]) => unknown) => !o || (process.env.NODE_ENV !== "production" && !(o instanceof cls));
+
 const dataDir = () => path.resolve(process.env.NEXED_DATA_DIR || "./data");
 
 /**
@@ -36,15 +44,16 @@ function docStore(): DocStore {
 
 /** Provider settings and the ChatGPT sign-in state for this installation. */
 export function providers(): Providers {
-  if (!g.__providers) {
+  if (!g.__providers || stale(g.__providers.settings, SettingsStore) || stale(g.__providers.tokens, ChatGPTTokens)) {
+    const pending = g.__providers?.pending ?? new Map<string, PendingSignIn>();
     const settings = new SettingsStore(docStore());
-    g.__providers = { settings, tokens: new ChatGPTTokens(settings), pending: new Map() };
+    g.__providers = { settings, tokens: new ChatGPTTokens(settings), pending };
   }
-  return g.__providers;
+  return g.__providers!;
 }
 
 export function app(): NexEd {
-  if (!g.__nexed) {
+  if (stale(g.__nexed, NexEd)) {
     const storage = new FolderStorage(docStore());
     const { settings, tokens } = providers();
     const anthropic: LLM = isDemoMode() ? new FakeLLM({ planningDelayMs: 2500 }) : new KeyedAnthropicLLM(settings);
@@ -58,7 +67,7 @@ export function app(): NexEd {
       }),
     );
   }
-  return g.__nexed;
+  return g.__nexed!;
 }
 
 export const isDemoMode = () => process.env.NEXED_FAKE_LLM === "1";
