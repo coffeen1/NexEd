@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Markdown } from "@/components/Markdown";
 import { api } from "@/lib/api";
 import { demonstratedObjectives, stripMarkers } from "@/src/engine/markers";
 import type { ChatTurn, Objective, Session, SessionReview } from "@/src/engine/types";
@@ -145,7 +144,7 @@ export default function LearnPage() {
       <div className="chat">
         {turns.map((t, i) => (
           <div key={i} className={`msg ${t.role === "user" ? "learner" : "tutor"}`}>
-            {t.role === "assistant" && !t.content ? <span className="muted"><span className="spinner" />Thinking…</span> : <ReactMarkdown remarkPlugins={[remarkGfm]}>{t.role === "assistant" ? stripMarkers(t.content) : t.content}</ReactMarkdown>}
+            {t.role === "assistant" && !t.content ? <span className="muted"><span className="spinner" />Thinking…</span> : <Markdown>{t.role === "assistant" ? stripMarkers(t.content) : t.content}</Markdown>}
           </div>
         ))}
         {error && <p className="error">{error}</p>}

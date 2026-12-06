@@ -85,11 +85,12 @@ export const LessonSectionSchema = z.object({
   id: z.string().describe("Short id like s1"),
   heading: z.string(),
   objectiveIds: z.array(z.string()).describe("Ids of the objectives this section teaches"),
+  keyIdea: z.string().describe("The one idea of this part in a single plain sentence (under 30 words), shown in a box at the top of the part. No jargon that the part has not defined yet."),
   explainer: z.array(SceneSchema).describe("3-6 scenes of a short narrated explainer (about 45-90 seconds) that gives the intuition for this part's idea"),
   body: z
     .string()
     .describe(
-      "The main written explanation in Markdown, 300-700 words, like a clear textbook section read aloud by a great lecturer: start from what the learner already knows, state the idea plainly, define each new term, explain WHY it is true or works (the mechanism or reasoning, not just the rule), show the key formula or structure with each symbol explained, and say how it connects to earlier ideas. Short paragraphs; bold the key terms; use a list or small table where it helps. No headings. Do not put the worked example here.",
+      "The main written explanation in Markdown, 250-550 words, organised like a clear textbook section: 2-4 short subsections, each starting with a '### ' subheading that says what it covers in plain words. Paragraphs of 1-3 sentences. Start from what the learner already knows, state the idea plainly, define each new term in the sentence where it first appears (bold it), explain WHY it is true or works, and show the key formula or structure on its own line with each symbol explained in a short list. Use a bulleted list, numbered steps or a small table whenever there are 3+ parallel items. Code goes in fenced blocks with a language. Do not put the worked example here.",
     ),
   workedExample: WorkedExampleSchema.describe("A fully worked example of this part's idea, every step with its reason"),
   analogy: z.string().describe("An everyday analogy or picture that makes the idea intuitive, and where the analogy stops working (2-4 sentences). Empty string if none fits well."),
@@ -119,9 +120,9 @@ export const LessonSchema = z.object({
   overview: z
     .string()
     .describe(
-      "The big picture, in Markdown, 150-300 words, read before any detail: what this unit is about in plain words, why it matters (what it lets you do or understand), how it fits into the course (what it builds on, what it unlocks next), and a short roadmap of the parts. No headings.",
+      "The big picture, in Markdown, 60-140 words in 2 short paragraphs, read before any detail: what this unit is about in everyday words and why it matters to the learner. No jargon and no new terms (they are taught in the parts), no list of the parts (the page shows the outline), no headings.",
     ),
-  keyTerms: z.array(KeyTermSchema).describe("3-8 key terms introduced in this lesson, in teaching order"),
+  keyTerms: z.array(KeyTermSchema).describe("3-8 key terms introduced in this lesson, in teaching order. Shown as a glossary the learner can open; each term is still defined in the text where it first appears."),
   sections: z.array(LessonSectionSchema).describe("2-5 parts, one main idea each, in teaching order"),
   connections: z.string().describe("Closing synthesis in Markdown, 80-200 words: how the parts fit together into one picture, how this unit connects to earlier and later ones, and the one idea to carry forward. No headings."),
   takeaways: z.array(z.string()).describe("3-6 one-sentence key takeaways"),
@@ -130,27 +131,38 @@ export const LessonSchema = z.object({
 export type Lesson = z.infer<typeof LessonSchema> & { createdAt?: string; format?: number };
 
 /** Bumped when the lesson format changes, so lessons written in an older, thinner format are rewritten on next open. */
-export const LESSON_FORMAT = 2;
+export const LESSON_FORMAT = 3;
+/** Older lessons still in use as they are: format 2 is shown in the new layout and the learner can ask for a rewrite. */
+export const LESSON_MIN_FORMAT = 2;
 
-export const LESSON_SYSTEM = `You write the lesson for one unit of a course: the chapter a learner reads and watches before practising with their tutor. Write it the way the best textbooks and the best lecturers teach: explain the big ideas fully and clearly first, with context, reasons, worked examples and analogies, so a learner who has never seen the topic genuinely understands it by the end. The learner should never feel quizzed on something they haven't been taught. Questions are light and come after the teaching.
+export const LESSON_SYSTEM = `You write the lesson for one unit of a course: the chapter a learner reads and watches before practising with their tutor. Write it the way the best modern textbooks teach: clear, well organised, plainly worded, easy to skim and easy to follow. Explain the big ideas fully first, with reasons, worked examples and analogies, so a learner who has never seen the topic genuinely understands it by the end. Questions are light and come after the teaching.
+
+How it must read (this matters as much as the content):
+- Plain words. Write like a friendly expert talking to a smart beginner. Prefer short common words; one idea per sentence; sentences under about 25 words. No academic throat-clearing ("This unit examines...", "It is important to note..."), no filler, no hype.
+- Introduce one new term at a time. Define it in the sentence where it first appears and bold it there. Never use a term before it is defined. Never front-load a pile of terms.
+- Short paragraphs: 1-3 sentences. Break up anything longer.
+- Structure you can see: in each part's body use 2-4 '### ' subheadings that say what the reader will learn in plain words (e.g. "### Why the mean needs a non-empty list", not "### Overview"). Use bulleted lists, numbered steps and small tables whenever there are 3 or more parallel items.
+- Math: inline as $...$ and important formulas on their own line as $$...$$, then a short bullet list saying what each symbol means. Never put math inside backticks. Write money as "\\$5" or "5 dollars" so it is not read as math.
+- Code: in fenced code blocks with the language; inline names in backticks. Keep examples tiny.
 
 Structure:
-- hook: a real-world puzzle or situation that makes the topic matter; the lesson answers it. Not a quiz question.
-- overview: the big picture before any detail. What this is about in plain words, why it matters, how it fits with what the learner has done and what comes next in the course, and a roadmap of the parts.
-- keyTerms: the important terms with plain definitions.
+- hook: one short real-world situation or question that makes the topic matter; the lesson answers it. Plain language, no jargon.
+- overview: 2 short paragraphs (60-140 words): what this is about in everyday words and why it matters for the learner. No new terms, no roadmap (the page shows the outline).
+- keyTerms: the important terms with one-sentence plain definitions (a glossary; terms are also defined in the text).
 - sections: 2-5 parts, one main idea each, in the order they build. Cover every objective. Each part has:
+  - keyIdea: the part's one idea in one plain sentence.
   - explainer: a 3-6 scene narrated animated explainer giving the intuition. The screen shows structure (keywords, steps, a comparison, a flow, one big formula); the narration explains it in speech. Never put narration sentences on screen and never just read the screen aloud. For a calculation, derivation or cause-and-effect chain, make one scene a "board": the narrator writes each line, draws boxes and arrows, and circles or crosses out things exactly as they talk about them (one beat per sentence; refer only to ids already drawn).
-  - body: the main explanation, 300-700 words. Teach, don't summarise: start from what the learner knows, state the idea, define terms, explain why it is true or how it works, show the formula or structure with every symbol explained, and connect it to earlier ideas. A learner should be able to explain the idea to someone else after reading it.
-  - workedExample: a complete worked example, every step with its reason, ending with the answer and what it means. For procedures, a realistic problem; for concepts, a concrete case walked through step by step.
-  - analogy: an everyday picture that makes it click, and where the analogy breaks down.
-  - pitfalls: the mistakes people actually make here and the correct thinking.
-  - inPractice: where it is used in real work or life, tied to the learner's goal where possible.
+  - body: the explanation, 250-550 words, with 2-4 ### subsections. Teach, don't summarise: start from what the learner knows, state the idea, define terms, explain why it is true or how it works, show the formula or structure with every symbol explained, and connect it to earlier ideas.
+  - workedExample: a complete worked example, every step with a one-sentence reason, ending with the answer and what it means. Keep each step's work short (one calculation or one small code change).
+  - analogy: an everyday picture that makes it click, and where the analogy breaks down (2-3 sentences).
+  - pitfalls: the mistakes people actually make here and the correct thinking (one or two short sentences each).
+  - inPractice: where it is used in real work or life, tied to the learner's goal where possible (1-2 sentences).
   - check: on about half the parts (at most 3 per lesson), one quick question that asks the learner to apply what was just taught (predict, choose the method for a new case, spot the error). null on the rest. Use kind "recall" for at most one of them. Choice distractors come from real misconceptions.
-- connections: tie the parts together into one picture and to the rest of the course.
-- takeaways: 3-6 sentences summarising the key ideas.
+- connections: 2 short paragraphs tying the parts together into one picture and to the rest of the course.
+- takeaways: 3-6 short sentences summarising the key ideas.
 - quiz: one question per objective (two for a central one), in situations the lesson didn't show, each with a short explanation.
 
-Accuracy matters more than style: work every number and check every fact. If a lesson plan is given, use its worked example(s) and misconceptions (for the worked examples, pitfalls and distractors), and do NOT use its transfer problems anywhere (they are kept unseen for the tutor's mastery check). Use the learner's goal or field for examples where natural. Use objective ids exactly as given. Write for the learner's level: plain direct sentences, no filler, every term defined the first time it appears.`;
+Accuracy matters more than style: work every number and check every fact. If a lesson plan is given, use its worked example(s) and misconceptions (for the worked examples, pitfalls and distractors), and do NOT use its transfer problems anywhere (they are kept unseen for the tutor's mastery check). Use the learner's goal or field for examples where natural. Use objective ids exactly as given. Write for the learner's level.`;
 
 /** Where the unit sits in the course, so the overview and connections can link it to its neighbours. */
 export type CoursePlace = { before: string[]; after: string[]; /** What the unit is for in the course story (orientation.ts). */ why?: string };
@@ -211,6 +223,7 @@ export function repairLesson(lesson: Lesson, unit: Unit): Lesson {
         ...s,
         id: `s${i + 1}`,
         objectiveIds: s.objectiveIds.filter((id) => valid.has(id)),
+        keyIdea: s.keyIdea?.trim() ?? "",
         explainer: s.explainer.filter((sc) => sc.heading.trim() || sc.narration.trim()).slice(0, 8).map(repairScene),
         workedExample: steps.length ? { ...ex, steps } : emptyExample(),
         analogy: s.analogy?.trim() ?? "",
@@ -223,7 +236,7 @@ export function repairLesson(lesson: Lesson, unit: Unit): Lesson {
   return { ...lesson, overview: lesson.overview ?? "", keyTerms: lesson.keyTerms ?? [], connections: lesson.connections ?? "", sections, quiz, format: LESSON_FORMAT };
 }
 
-export const LESSON_QA_SYSTEM = `You are the learner's tutor, answering a question they asked while reading one part of their lesson. Answer it directly and completely, like a great teacher answering a question in class: no counter-questions, no "what do you think?". Explain the reasoning, and use a fresh angle (a different example, an analogy, a small table or step list) rather than repeating the lesson's wording. If they ask for another example, give a new fully worked one with the reason for each step. If they ask for a simpler explanation, start from the basics and build up. Keep it focused: usually 80-300 words of Markdown, $...$ for math. Be accurate: work every number. If the question is off-topic for the course, answer briefly and steer back. If you are unsure of a fact, say so.`;
+export const LESSON_QA_SYSTEM = `You are the learner's tutor, answering a question they asked while reading one part of their lesson. Answer it directly and completely, like a great teacher answering a question in class: no counter-questions, no "what do you think?". Explain the reasoning, and use a fresh angle (a different example, an analogy, a small table or step list) rather than repeating the lesson's wording. If they ask for another example, give a new fully worked one with the reason for each step. If they ask for a simpler explanation, start from the basics and build up. Keep it focused and easy to read: usually 80-300 words of Markdown in short paragraphs (1-3 sentences), with a list or numbered steps where it helps; $...$ for inline math and $$...$$ for a formula on its own line; code in fenced blocks. Be accurate: work every number. If the question is off-topic for the course, answer briefly and steer back. If you are unsure of a fact, say so.`;
 
 export function lessonQaUser(request: CourseRequest, unit: Unit, lesson: Lesson, sectionId: string | null, question: string, earlier: LessonQuestion[]): string {
   const section = sectionId ? lesson.sections.find((s) => s.id === sectionId) : null;
@@ -272,6 +285,7 @@ export function sectionFinished(section: { id: string; check: { kind: Check["kin
 export function publicLesson(lesson: Lesson) {
   return {
     title: lesson.title,
+    format: lesson.format ?? 1,
     hook: lesson.hook,
     overview: lesson.overview ?? "",
     keyTerms: lesson.keyTerms ?? [],
@@ -280,6 +294,7 @@ export function publicLesson(lesson: Lesson) {
       id: s.id,
       heading: s.heading,
       objectiveIds: s.objectiveIds,
+      keyIdea: s.keyIdea ?? "",
       explainer: s.explainer,
       body: s.body,
       workedExample: s.workedExample ?? emptyExample(),

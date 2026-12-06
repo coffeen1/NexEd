@@ -28,12 +28,7 @@ const NOI: Lesson = {
   hook: "Two identical buildings sit side by side. One is owned outright, the other has a big mortgage. Which one earns more? Hold your guess; you'll know by the end.",
   overview: `Every serious conversation about a property's value, whether it's a bank deciding on a loan, an appraiser writing a report or an investor comparing deals, starts from one number: **net operating income (NOI)**. NOI answers a simple question: *if you strip away who owns this building and how they paid for it, how much money does the building itself produce in a year?*
 
-That question matters because buildings are bought for their income. Once you can measure a property's income cleanly, you can compare a small apartment block with a big one, price a building from its income (that's the next unit, cap rates), and judge whether a loan is safe.
-
-This lesson has two parts:
-
-1. **From rent to NOI**: how to build NOI line by line, and which costs belong in it.
-2. **Why debt stays out of NOI**: the reasoning behind the most important rule, and where debt shows up instead.`,
+That question matters because buildings are bought for their income. Once you can measure a property's income cleanly, you can compare a small apartment block with a big one, price a building from its income (that's the next unit, cap rates), and judge whether a loan is safe.`,
   keyTerms: [
     { term: "Potential gross income (PGI)", definition: "The rent a property would collect in a year if every unit were leased and every tenant paid." },
     { term: "Vacancy and credit loss", definition: "Income lost to empty units and tenants who don't pay." },
@@ -52,6 +47,7 @@ The idea to carry forward: *start from the building's own income, then layer on 
       id: "s1",
       heading: "From rent to NOI",
       objectiveIds: ["m1u1o1"],
+      keyIdea: "NOI is the rent a building actually collects minus the costs of running it, before any loan payments or income tax.",
       explainer: [
         scene("title", "Net operating income", ["What the property itself earns"], "Every valuation in real estate starts with one number: net operating income, or NOI. Let's build it from scratch."),
         board("Building NOI", [
@@ -67,7 +63,11 @@ The idea to carry forward: *start from the building's own income, then layer on 
         }),
         scene("highlight", "The formula", ["NOI = Income − Operating expenses", "before financing and taxes"], "So the formula is short: income minus operating expenses. Learn which costs belong in it, and you can read any deal."),
       ],
-      body: `Think of a rental building as a small business. Money comes in as rent; money goes out to keep the place running. **Net operating income (NOI)** is what's left over in a year from *operating* the property, before anything to do with how it was paid for and before the owner's income taxes.
+      body: `### What NOI measures
+
+Think of a rental building as a small business. Money comes in as rent; money goes out to keep the place running. **Net operating income (NOI)** is what's left over in a year from *operating* the property, before anything to do with how it was paid for and before the owner's income taxes.
+
+### Building NOI line by line
 
 You build NOI from the top down, and each line answers a question.
 
@@ -80,6 +80,8 @@ You build NOI from the top down, and each line answers a question.
 What's left is NOI:
 
 **NOI = Effective gross income − Operating expenses**
+
+### Deciding what counts as an expense
 
 The hard part isn't the arithmetic; it's deciding what counts as an operating expense. The test is: *would any owner pay this, every year, just to run the building?* Property taxes and insurance pass. A mortgage payment fails, because it depends on how this owner chose to buy. A new roof fails too: it's a one-off **capital improvement** that lasts decades, so it's tracked separately rather than knocking one year's NOI down. Depreciation and the owner's income tax are accounting and personal-tax items, not costs of running the building.`,
       workedExample: {
@@ -114,6 +116,7 @@ The hard part isn't the arithmetic; it's deciding what counts as an operating ex
       id: "s2",
       heading: "Why debt stays out of NOI",
       objectiveIds: ["m1u1o2"],
+      keyIdea: "NOI measures the building, not the owner, so how the purchase was paid for never changes it.",
       explainer: [
         scene("compare", "Same building, two owners", ["Owner A: paid cash", "NOI $69,000"], "Picture the same building owned by two people. One paid cash, the other borrowed most of the price. The building, its tenants and its costs are identical.", {
           rightItems: ["Owner B: big mortgage", "NOI $69,000"],
@@ -127,11 +130,15 @@ The hard part isn't the arithmetic; it's deciding what counts as an operating ex
           beat("and you get the owner's cash flow.", "circle", "", "", "c"),
         ]),
       ],
-      body: `The rule that NOI leaves out financing isn't an accounting quirk. It follows from what NOI is *for*: measuring **the property, not the owner**.
+      body: `### Same building, two owners
+
+The rule that NOI leaves out financing isn't an accounting quirk. It follows from what NOI is *for*: measuring **the property, not the owner**.
 
 Imagine two buyers purchase identical buildings next door to each other. Owner A pays cash. Owner B puts 20% down and borrows the rest. The buildings have the same tenants, the same rents, the same vacancy and the same running costs. In every way that describes the *building*, they perform identically.
 
 Now suppose NOI did include mortgage payments. Owner A's building would show a high NOI and Owner B's a much lower one, even though nothing about the buildings differs. Worse, if Owner A later took out a loan, the building's "income" would suddenly drop without a single tenant leaving. A measure that changes when nothing about the property changes is useless for comparing properties, and comparing properties is exactly what investors, lenders and appraisers need to do.
+
+### Where debt shows up instead
 
 So NOI stops before financing. Debt still matters enormously to the owner; it just appears on the **next line down**:
 
@@ -199,12 +206,7 @@ const CAP: Lesson = {
   hook: "A building earns $75,000 a year. Is it worth $750,000 or $1.5 million? What else would you need to know?",
   overview: `In the last unit you learned to measure what a building earns on its own: its NOI. This unit answers the question every buyer and seller cares about next: **what is that income worth?**
 
-The tool for that is the **capitalization rate**, or cap rate. It links a property's income to its price, so you can read value from what similar buildings have sold for. It's the single most quoted number in commercial real estate: brokers advertise it, investors screen deals with it, and appraisers use it in almost every valuation.
-
-This lesson has two parts:
-
-1. **What a cap rate is**: the formula, where market cap rates come from, and how to value a building with one.
-2. **Higher cap rate, lower value**: why the relationship runs backwards, and what cap rates tell you about risk.`,
+The tool for that is the **capitalization rate**, or cap rate. It links a property's income to its price, so you can read value from what similar buildings have sold for. It's the single most quoted number in commercial real estate: brokers advertise it, investors screen deals with it, and appraisers use it in almost every valuation.`,
   keyTerms: [
     { term: "Capitalization rate (cap rate)", definition: "A property's NOI divided by its value or price: the income it produces per dollar of price." },
     { term: "Comparable sales (comps)", definition: "Recent sales of similar properties, used to find the market cap rate." },
@@ -221,6 +223,7 @@ Later units refine this picture. Direct capitalization uses one year's income; d
       id: "s1",
       heading: "What a cap rate is",
       objectiveIds: ["m1u2o1"],
+      keyIdea: "A cap rate is income per dollar of price, so dividing NOI by the market's cap rate gives a building's value.",
       explainer: [
         scene("title", "The capitalization rate", ["Income as a share of price"], "A cap rate tells you how much income a property produces for each dollar of price."),
         scene("highlight", "The formula", ["Cap rate = NOI ÷ Value", "Value = NOI ÷ Cap rate"], "Divide NOI by the price and you get the cap rate. Flip it around, and if you know the market cap rate, you can value any building from its NOI."),
@@ -230,7 +233,9 @@ Later units refine this picture. Direct capitalization uses one year's income; d
           beat("gives one point two five million dollars.", "formula", "c", "= $1,250,000"),
         ]),
       ],
-      body: `Back to the hook: a building earns $75,000 a year. Is that worth $750,000 or $1.5 million? On its own, you can't say. You need to know what buyers are paying for income like this *right now*, in this market, for this kind of building. The cap rate is how the market expresses that.
+      body: `### Income per dollar of price
+
+Back to the hook: a building earns $75,000 a year. Is that worth $750,000 or $1.5 million? On its own, you can't say. You need to know what buyers are paying for income like this *right now*, in this market, for this kind of building. The cap rate is how the market expresses that.
 
 The **capitalization rate (cap rate)** is a property's NOI divided by its value (or the price paid for it):
 
@@ -238,11 +243,15 @@ The **capitalization rate (cap rate)** is a property's NOI divided by its value 
 
 Read it as *income per dollar of price*. A 6% cap rate means the building produces $6 of NOI a year for every $100 a buyer pays. It's like the yield on a bond or the dividend yield on a stock: the annual income you get for what you pay, before any financing.
 
+### Valuing a building with comps
+
 Rearrange the formula and it becomes a valuation tool:
 
 **Value = NOI ÷ Cap rate**
 
 This is called **direct capitalization**. The steps are always the same. First, measure the property's NOI (last unit). Second, find the **market cap rate**: look at recent sales of similar buildings (**comparable sales**, or comps), and for each one divide its NOI by its sale price. If similar apartment buildings nearby sold at 5.8%, 6.0% and 6.3%, the market rate is about 6%. Third, divide your property's NOI by that rate.
+
+### Why it works, and two cautions
 
 Why does this work? Because buyers of similar buildings demand similar returns. If comparable buildings give buyers 6% on their money, a buyer won't accept much less for yours, and a seller won't take much less than a 6%-yield price either.
 
@@ -278,6 +287,7 @@ Two cautions. Cap rates only work with **NOI**: not gross rent and not cash flow
       id: "s2",
       heading: "Higher cap rate, lower value",
       objectiveIds: ["m1u2o1"],
+      keyIdea: "For the same income, a higher cap rate means a lower value, and riskier buildings trade at higher cap rates.",
       explainer: [
         scene("compare", "Same NOI, different cap rates", ["Cap 5%", "$100k ÷ 0.05", "= $2.0M"], "Keep NOI fixed at one hundred thousand. At a five percent cap rate the building is worth two million.", {
           rightItems: ["Cap 8%", "$100k ÷ 0.08", "= $1.25M"],
@@ -285,7 +295,9 @@ Two cautions. Cap rates only work with **NOI**: not gross rent and not cash flow
         }),
         scene("bullets", "Why", ["Higher risk → higher cap rate", "Higher cap rate → lower price", "Cap rate ≈ required yield"], "A higher cap rate means buyers demand more income per dollar, usually because they see more risk. Demanding more income per dollar means paying fewer dollars."),
       ],
-      body: `Because the cap rate sits *under* the line in **Value = NOI ÷ Cap rate**, the relationship runs backwards: **for the same NOI, a higher cap rate means a lower value**, and a lower cap rate means a higher one.
+      body: `### The relationship runs backwards
+
+Because the cap rate sits *under* the line in **Value = NOI ÷ Cap rate**, the relationship runs backwards: **for the same NOI, a higher cap rate means a lower value**, and a lower cap rate means a higher one.
 
 | NOI | Cap rate | Value |
 |---|---|---|
@@ -293,9 +305,13 @@ Two cautions. Cap rates only work with **NOI**: not gross rent and not cash flow
 | $100,000 | 6% | $1,666,667 |
 | $100,000 | 8% | $1,250,000 |
 
+### Why buyers demand more
+
 The intuition comes from thinking of the cap rate as the **yield buyers require**. If buyers want 8% on their money, they'll pay less for each dollar of income than buyers who are happy with 5%. Same income, smaller price.
 
 Why would buyers require more? Mainly **risk**. Income that might shrink is worth less than income that's secure. A building in a weak location, an older property needing work, or one dependent on a single shaky tenant all carry more risk, so buyers demand a higher yield and they trade at higher cap rates. A new building leased long-term to a strong tenant trades at a low cap rate because its income is dependable.
+
+### When the whole market moves
 
 Cap rates also move with the wider market. When interest rates rise, safer investments like bonds pay more, so buyers demand more from property too. Cap rates drift up, and values fall even if every building's NOI stays exactly the same. That's how property values can drop without a single tenant leaving.
 
@@ -350,13 +366,14 @@ function generic(unitTitle: string, objectives: { id: string; text: string }[]):
   return {
     title: unitTitle,
     hook: `Where does ${unitTitle.toLowerCase()} show up in real life? This lesson starts from the big picture.`,
-    overview: `**Demo content.** With an AI connected, this is the big picture for *${unitTitle}*: what it is about, why it matters for your goal, how it fits with the rest of your course, and a roadmap of the parts below.`,
+    overview: `**Demo content.** With an AI connected, this is the big picture for *${unitTitle}*: what it is about, why it matters for your goal, and how it fits with the rest of your course.`,
     keyTerms: [],
     connections: "**Demo content.** With an AI connected, this ties the parts together and links them to the rest of your course.",
     sections: objectives.map((o, i) => ({
       id: `s${i + 1}`,
       heading: o.text,
       objectiveIds: [o.id],
+      keyIdea: `Demo content: the one idea of this part, in a sentence.`,
       explainer: [
         scene("title", o.text, [unitTitle], `This part covers one idea: ${o.text.toLowerCase()}.`),
         scene("steps", "How it works", ["Name the idea", "See it worked", "Try it yourself"], "In a real course this explainer walks through the idea with a worked example. This is demo content."),

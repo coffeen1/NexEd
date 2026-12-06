@@ -34,6 +34,7 @@ This is the annuity and lump-sum present value you learned in the time value of 
       id: "s1",
       heading: "Coupons and periods, the class's way",
       objectiveIds: ["m1u1o1"],
+      keyIdea: "Your class pays coupons twice a year, so halve the coupon and the yield and double the years before pricing any bond.",
       explainer: [
         scene("title", "Semiannual bonds", ["FIN 3010 convention"], "Your syllabus sets one rule for every bond problem: coupons are paid twice a year unless the question says otherwise. Everything in this lesson follows that rule."),
         scene("steps", "Turn the bond into periods", ["C = coupon rate × F ÷ 2", "N = 2 × years", "Rate per period = y ÷ 2"], "Halve the annual coupon to get each payment, double the years to count the periods, and halve the yield to get the rate per period."),
@@ -70,6 +71,7 @@ Why does the convention matter so much? Because getting money sooner is worth mo
       id: "s2",
       heading: "The price formula",
       objectiveIds: ["m1u1o2"],
+      keyIdea: "A bond's price is the present value of its coupons (an annuity) plus the present value of its face value.",
       explainer: [
         scene("flow", "Two pieces of value", ["Coupons: an annuity", "+ Face value: one payment", "= Price"], "A bond is two things: a stream of equal coupons, which is an annuity, and one face-value payment at the end. Price them separately and add."),
         scene("highlight", "Your class's formula", ["P = C × [1 − (1 + y/2)^(−N)] / (y/2) + F / (1 + y/2)^N", "from Bond pricing notes"], "This is the formula exactly as your notes write it. The first part is the present value of the coupons; the second is the present value of the face value."),

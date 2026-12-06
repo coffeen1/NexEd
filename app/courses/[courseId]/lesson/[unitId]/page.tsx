@@ -3,13 +3,12 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { Explainer } from "@/components/Explainer";
+import { Markdown } from "@/components/Markdown";
 import { Quiz } from "@/components/Quiz";
 import { api, minutesLabel } from "@/lib/api";
 import { preferredVoice, studioNarrator, warmUpNarrator } from "@/lib/narrator";
-import type { LessonProgress, LessonQuestion, PublicLesson, SelfRating } from "@/src/engine/lesson";
+import { LESSON_FORMAT, type LessonProgress, type LessonQuestion, type PublicLesson, type SelfRating } from "@/src/engine/lesson";
 import type { Session } from "@/src/engine/types";
 
 type Feedback = { kind: "choice" | "recall"; correctIndex: number | null; explanation: string; keyPoints: string[] };
@@ -36,7 +35,7 @@ const sectionDone = (v: LessonView, s: Section) => {
   return s.check.kind === "choice" || !!a.selfRating;
 };
 
-const md = (text: string) => <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>;
+const md = (text: string) => <Markdown>{text}</Markdown>;
 
 export default function LessonPage() {
   const { courseId, unitId } = useParams<{ courseId: string; unitId: string }>();
@@ -72,6 +71,23 @@ export default function LessonPage() {
   return <LessonBody courseId={courseId} url={url} view={view} setView={setView} />;
 }
 
+
+const VIDEO_PREF = "nexed.lessonVideos";
+
+/** Whether to show the narrated explainers (some learners prefer to just read). Remembered in this browser. */
+function useVideoPref(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    if (localStorage.getItem(VIDEO_PREF) === "off") setOn(false);
+  }, []);
+  return [on, (v: boolean) => { setOn(v); localStorage.setItem(VIDEO_PREF, v ? "on" : "off"); }];
+}
+
+/** Rough explainer length: narration at about 150 words a minute. */
+const explainerMinutes = (s: Section) => Math.max(1, Math.round(s.explainer.reduce((n, sc) => n + sc.narration.split(/\s+/).length, 0) / 150));
+
+const partAnchor = (i: number) => `part-${i + 1}`;
+
 function LessonBody({ courseId, url, view, setView }: { courseId: string; url: string; view: LessonView; setView: (v: LessonView) => void }) {
   const { lesson, unit } = view;
   const doneCount = lesson.sections.filter((s) => sectionDone(view, s)).length;
@@ -82,61 +98,94 @@ function LessonBody({ courseId, url, view, setView }: { courseId: string; url: s
   const stepsDone = doneCount + (view.progress.recall ? 1 : 0) + (view.progress.quiz ? 1 : 0);
   const questions = view.progress.questions ?? [];
   const onAsked = (q: LessonQuestion) => setView({ ...view, progress: { ...view.progress, questions: [...questions, q] } });
-  const lastRef = useRef<HTMLDivElement>(null);
+  const lastRef = useRef<HTMLElement>(null);
   const prevDone = useRef(doneCount);
+  const [videos, setVideos] = useVideoPref();
 
   // Prepare narration for every explainer in the lesson now, in order, so later
   // parts are ready by the time the learner reaches them.
   useEffect(() => {
+    if (!videos) return;
     const voice = preferredVoice();
     const narrator = studioNarrator();
     if (!voice || !narrator) return;
     for (const s of lesson.sections) for (const scene of s.explainer) narrator.clip(scene.narration, voice).catch(() => undefined);
-  }, [lesson]);
+  }, [lesson, videos]);
 
   useEffect(() => {
     if (doneCount > prevDone.current) lastRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     prevDone.current = doneCount;
   }, [doneCount]);
 
+  const minutes = minutesLabel(Math.max(10, Math.round(unit.estimatedMinutes / 2)));
+
   return (
-    <>
-      <p className="small"><Link href={`/courses/${courseId}`}>← Back to course</Link></p>
-      <p className="small muted" style={{ margin: 0 }}>Lesson · {unit.title} · about {minutesLabel(Math.max(10, Math.round(unit.estimatedMinutes / 2)))}</p>
-      <h1>{lesson.title}</h1>
-      {view.why && (
-        <div className="card small course-place">
-          <p style={{ margin: 0 }}><strong>Why you&apos;re learning this:</strong> {view.why.unit}</p>
-          <details>
-            <summary className="muted">Where it fits in the course</summary>
-            <p style={{ marginBottom: 4 }}>{view.why.module}</p>
-            <p className="muted" style={{ margin: 0 }}>{view.why.course}</p>
-          </details>
-        </div>
-      )}
-      {view.demo && <p className="notice">Demo content: written by hand to show the format. With an AI connected, every unit gets its own lesson.</p>}
-      <div className="lesson-progress" title={`${stepsDone} of ${steps} steps`}>
-        <div className="bar"><div style={{ width: `${(stepsDone / steps) * 100}%` }} /></div>
-      </div>
-      <details className="small muted">
-        <summary>What you&apos;ll be able to do</summary>
-        <ul>{unit.objectives.map((o) => <li key={o.id}>{o.text}</li>)}</ul>
-      </details>
+    <div className="lesson-shell">
+      <aside className="lesson-toc" aria-label="Lesson outline">
+        <p className="toc-title">In this lesson</p>
+        <div className="bar" title={`${stepsDone} of ${steps} steps`}><div style={{ width: `${(stepsDone / steps) * 100}%` }} /></div>
+        <ol>
+          <li className="done"><a href="#intro">Introduction</a></li>
+          {lesson.sections.map((s, i) => {
+            const state = sectionDone(view, s) ? "done" : i === doneCount ? "current" : "locked";
+            return (
+              <li key={s.id} className={state}>
+                {state === "locked" ? <span>{s.heading}</span> : <a href={`#${partAnchor(i)}`}>{s.heading}</a>}
+              </li>
+            );
+          })}
+          <li className={view.progress.recall ? "done" : allSections ? "current" : "locked"}>{allSections ? <a href="#recap">Recap</a> : <span>Recap</span>}</li>
+          <li className={view.progress.quiz ? "done" : view.progress.recall ? "current" : "locked"}>{view.progress.recall ? <a href="#quiz">Quiz</a> : <span>Quiz</span>}</li>
+        </ol>
+        <label className="toc-toggle small">
+          <input type="checkbox" checked={videos} onChange={(e) => setVideos(e.target.checked)} /> Show video explainers
+        </label>
+      </aside>
 
-      <div className="card hook">
-        <p className="small muted" style={{ margin: 0 }}>Why this matters</p>
-        <p style={{ marginBottom: 0 }}><strong>{lesson.hook}</strong></p>
-      </div>
+      <article className="lesson-main">
+        <p className="small"><Link href={`/courses/${courseId}`}>← Back to course</Link></p>
+        <p className="eyebrow">Lesson · {unit.title}</p>
+        <h1 className="lesson-title">{lesson.title}</h1>
+        <p className="lesson-meta small muted">
+          About {minutes} · {lesson.sections.length} parts · {stepsDone} of {steps} steps done
+          <span className="mobile-only"> · <button type="button" className="linklike" onClick={() => setVideos(!videos)}>{videos ? "Hide videos" : "Show videos"}</button></span>
+        </p>
+        <div className="lesson-progress mobile-only"><div className="bar"><div style={{ width: `${(stepsDone / steps) * 100}%` }} /></div></div>
 
-      {lesson.overview && (
-        <div className="card lesson-section">
-          <p className="small muted" style={{ margin: 0 }}>Start here</p>
-          <h2 style={{ marginTop: 4 }}>The big picture</h2>
-          <div className="lesson-body">{md(lesson.overview)}</div>
+        {view.demo && <p className="notice">Demo content: written by hand to show the format. With an AI connected, every unit gets its own lesson.</p>}
+        {lesson.format < LESSON_FORMAT && <RewriteNotice url={url} setView={setView} />}
+
+        <section id="intro" className="card lesson-section lesson-intro">
+          {lesson.hook && (
+            <div className="hook">
+              <p className="block-label">Think about this</p>
+              <div className="hook-text">{md(lesson.hook)}</div>
+            </div>
+          )}
+          {lesson.overview && (
+            <>
+              <h2>Introduction</h2>
+              <div className="lesson-body prose">{md(lesson.overview)}</div>
+            </>
+          )}
+          {unit.objectives.length > 0 && (
+            <div className="objectives">
+              <p className="block-label">By the end of this lesson you&apos;ll be able to</p>
+              <ul>{unit.objectives.map((o) => <li key={o.id}>{o.text}</li>)}</ul>
+            </div>
+          )}
+          {view.why && (
+            <details className="extra">
+              <summary>Why this is in your course</summary>
+              <p>{view.why.unit}</p>
+              <p className="muted">{view.why.module}</p>
+              <p className="muted">{view.why.course}</p>
+            </details>
+          )}
           {lesson.keyTerms.length > 0 && (
-            <details className="key-terms">
-              <summary>Key terms in this lesson ({lesson.keyTerms.length})</summary>
-              <dl>
+            <details className="extra">
+              <summary>Glossary: {lesson.keyTerms.length} key terms</summary>
+              <dl className="glossary">
                 {lesson.keyTerms.map((k) => (
                   <div key={k.term}><dt>{k.term}</dt><dd>{k.definition}</dd></div>
                 ))}
@@ -144,73 +193,130 @@ function LessonBody({ courseId, url, view, setView }: { courseId: string; url: s
             </details>
           )}
           <AskBox url={url} sectionId={null} questions={questions} onAsked={onAsked} />
-        </div>
-      )}
+        </section>
 
-      {shown.map((s, i) => (
-        <div key={s.id} ref={i === shown.length - 1 ? lastRef : undefined} className="card lesson-section">
-          <p className="small muted" style={{ margin: 0 }}>Part {i + 1} of {lesson.sections.length}</p>
-          <h2 style={{ marginTop: 4 }}>{s.heading}</h2>
-          {s.explainer.length > 0 && <Explainer scenes={s.explainer} />}
-          <div className="lesson-body">{md(s.body)}</div>
-          <WorkedExampleCard example={s.workedExample} />
-          {s.analogy && (
-            <div className="callout">
-              <p className="callout-label">💡 Think of it like this</p>
-              <div className="lesson-body">{md(s.analogy)}</div>
+        {shown.map((s, i) => (
+          <section key={s.id} id={partAnchor(i)} ref={i === shown.length - 1 ? lastRef : undefined} className="card lesson-section">
+            <header className="part-head">
+              <span className="part-num" aria-hidden>{i + 1}</span>
+              <div>
+                <p className="eyebrow">Part {i + 1} of {lesson.sections.length}</p>
+                <h2>{s.heading}</h2>
+              </div>
+            </header>
+            {s.keyIdea && (
+              <div className="key-idea">
+                <p className="block-label">Key idea</p>
+                <div className="lesson-body">{md(s.keyIdea)}</div>
+              </div>
+            )}
+            {videos && s.explainer.length > 0 && (
+              <div className="watch">
+                <p className="block-label">Watch · about {explainerMinutes(s)} min</p>
+                <Explainer scenes={s.explainer} />
+              </div>
+            )}
+            <div className="lesson-body prose">{md(s.body)}</div>
+            <WorkedExampleCard example={s.workedExample} />
+            {s.analogy && (
+              <div className="callout">
+                <p className="callout-label">💡 Think of it like this</p>
+                <div className="lesson-body">{md(s.analogy)}</div>
+              </div>
+            )}
+            {s.pitfalls.length > 0 && (
+              <div className="callout warn">
+                <p className="callout-label">⚠️ Common mistakes</p>
+                <ul>{s.pitfalls.map((p, j) => <li key={j}>{md(p)}</li>)}</ul>
+              </div>
+            )}
+            {s.inPractice && (
+              <div className="callout practice">
+                <p className="callout-label">🌍 In the real world</p>
+                <div className="lesson-body">{md(s.inPractice)}</div>
+              </div>
+            )}
+            <div className="part-foot">
+              <AskBox url={url} sectionId={s.id} questions={questions} onAsked={onAsked} />
+              {s.check ? (
+                <CheckCard
+                  url={url}
+                  sectionId={s.id}
+                  check={s.check}
+                  answer={view.progress.checks[s.id]}
+                  feedback={view.feedback[s.id]}
+                  isLast={i === lesson.sections.length - 1}
+                  onAnswered={(answer, feedback) =>
+                    setView({ ...view, progress: { ...view.progress, checks: { ...view.progress.checks, [s.id]: answer } }, feedback: { ...view.feedback, [s.id]: feedback } })
+                  }
+                />
+              ) : (
+                <ContinueButton
+                  url={url}
+                  sectionId={s.id}
+                  done={!!view.progress.read?.[s.id]}
+                  isLast={i === lesson.sections.length - 1}
+                  onDone={(read) => setView({ ...view, progress: { ...view.progress, read } })}
+                />
+              )}
             </div>
-          )}
-          {s.pitfalls.length > 0 && (
-            <div className="callout warn">
-              <p className="callout-label">⚠️ Common mistakes</p>
-              <ul>{s.pitfalls.map((p, j) => <li key={j}>{md(p)}</li>)}</ul>
-            </div>
-          )}
-          {s.inPractice && (
-            <div className="callout">
-              <p className="callout-label">🌍 In the real world</p>
-              <div className="lesson-body">{md(s.inPractice)}</div>
-            </div>
-          )}
-          <AskBox url={url} sectionId={s.id} questions={questions} onAsked={onAsked} />
-          {s.check ? (
-            <CheckCard
-              url={url}
-              sectionId={s.id}
-              check={s.check}
-              answer={view.progress.checks[s.id]}
-              feedback={view.feedback[s.id]}
-              isLast={i === lesson.sections.length - 1}
-              onAnswered={(answer, feedback) =>
-                setView({ ...view, progress: { ...view.progress, checks: { ...view.progress.checks, [s.id]: answer } }, feedback: { ...view.feedback, [s.id]: feedback } })
-              }
-            />
-          ) : (
-            <ContinueButton
-              url={url}
-              sectionId={s.id}
-              done={!!view.progress.read?.[s.id]}
-              isLast={i === lesson.sections.length - 1}
-              onDone={(read) => setView({ ...view, progress: { ...view.progress, read } })}
-            />
-          )}
-        </div>
-      ))}
+          </section>
+        ))}
 
-      {allSections && lesson.connections && (
-        <div className="card lesson-section">
-          <h2 style={{ marginTop: 0 }}>Putting it together</h2>
-          <div className="lesson-body">{md(lesson.connections)}</div>
-        </div>
-      )}
+        {allSections && lesson.connections && (
+          <section className="card lesson-section">
+            <header className="part-head">
+              <span className="part-num" aria-hidden>✓</span>
+              <div>
+                <p className="eyebrow">Wrap-up</p>
+                <h2>Putting it together</h2>
+              </div>
+            </header>
+            <div className="lesson-body prose">{md(lesson.connections)}</div>
+          </section>
+        )}
 
-      {allSections && (
-        <div ref={doneCount === lesson.sections.length && !view.progress.recall ? lastRef : undefined}>
-          <Recall url={url} view={view} setView={setView} />
-        </div>
-      )}
-      {allSections && view.progress.recall && <FinalQuiz courseId={courseId} url={url} view={view} setView={setView} />}
-    </>
+        {allSections && (
+          <section id="recap" ref={doneCount === lesson.sections.length && !view.progress.recall ? lastRef : undefined}>
+            <Recall url={url} view={view} setView={setView} />
+          </section>
+        )}
+        {allSections && view.progress.recall && (
+          <section id="quiz">
+            <FinalQuiz courseId={courseId} url={url} view={view} setView={setView} />
+          </section>
+        )}
+      </article>
+    </div>
+  );
+}
+
+/** An older lesson stays usable as it is; the learner can have it rewritten in the current, cleaner format. */
+function RewriteNotice({ url, setView }: { url: string; setView: (v: LessonView) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <div className="notice rewrite">
+      <span>This lesson was written in the older style. A rewrite gives it clearer sections, a key idea per part and plainer wording. Your answers in this lesson reset; mastery you&apos;ve earned stays.</span>
+      <button
+        type="button"
+        className="btn btn-small"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError("");
+          try {
+            setView(await api<LessonView>(url, { action: "rewrite" }));
+          } catch (e) {
+            setError((e as Error).message);
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? <><span className="spinner" />Rewriting (a minute or two)…</> : "Rewrite this lesson"}
+      </button>
+      {error && <span className="error">{error}</span>}
+    </div>
   );
 }
 
@@ -219,16 +325,24 @@ function WorkedExampleCard({ example }: { example: Section["workedExample"] }) {
   return (
     <div className="worked">
       <p className="callout-label">✏️ Worked example{example.title ? `: ${example.title}` : ""}</p>
-      {example.problem && <div className="lesson-body">{md(example.problem)}</div>}
+      {example.problem && <div className="lesson-body worked-problem">{md(example.problem)}</div>}
       <ol className="worked-steps">
         {example.steps.map((st, j) => (
           <li key={j}>
-            <div className="lesson-body">{md(st.work)}</div>
-            <div className="why small">Why: {st.why}</div>
+            <span className="step-num" aria-hidden>{j + 1}</span>
+            <div className="step-body">
+              <div className="lesson-body">{md(st.work)}</div>
+              {st.why && <div className="why small"><strong>Why:</strong> {md(st.why)}</div>}
+            </div>
           </li>
         ))}
       </ol>
-      {example.result && <div className="lesson-body worked-result">{md(example.result)}</div>}
+      {example.result && (
+        <div className="lesson-body worked-result">
+          <p className="block-label">Result</p>
+          {md(example.result)}
+        </div>
+      )}
     </div>
   );
 }
@@ -270,6 +384,7 @@ function AskBox({ url, sectionId, questions, onAsked }: { url: string; sectionId
       ) : (
         <>
           <div className="ask-presets">
+            {!mine.length && <button type="button" className="linklike small ask-close" onClick={() => setOpen(false)} aria-label="Close">✕</button>}
             {ASK_PRESETS.map((p) => (
               <button key={p} type="button" className="tab small" disabled={!!busy} onClick={() => ask(p)}>{busy === p ? "Thinking…" : p}</button>
             ))}

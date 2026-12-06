@@ -49,7 +49,7 @@ import {
 } from "./strategy";
 import { currentRecall } from "./memory-model";
 import {
-  LESSON_FORMAT,
+  LESSON_MIN_FORMAT,
   LESSON_QA_SYSTEM,
   LESSON_SYSTEM,
   LessonSchema,
@@ -894,10 +894,19 @@ export class NexEd {
     };
   }
 
+  /** Throw away this unit's lesson (and the learner's answers in it) and write it again in the current format. Mastery already earned stays. */
+  async rewriteLesson(learnerId: string, courseId: string, unitId: string) {
+    await this.withLock(`${learnerId}/${courseId}/lesson/${unitId}`, async () => {
+      const lesson = await this.storage.getDoc<Lesson>(learnerId, courseId, `lessons/${unitId}`);
+      if (lesson) await this.storage.saveDoc(learnerId, courseId, `lessons/${unitId}`, { ...lesson, format: 0 });
+    });
+    return this.lesson(learnerId, courseId, unitId);
+  }
+
   private async ensureLesson(learnerId: string, courseId: string, request: CourseRequest, unit: Unit): Promise<Lesson> {
     const name = `lessons/${unit.id}`;
     // A lesson written in an older, thinner format is rewritten in the current one.
-    const current = (l: Lesson | null): l is Lesson => !!l && (l.format ?? 1) >= LESSON_FORMAT;
+    const current = (l: Lesson | null): l is Lesson => !!l && (l.format ?? 1) >= LESSON_MIN_FORMAT;
     const existing = await this.storage.getDoc<Lesson>(learnerId, courseId, name);
     if (current(existing)) return existing;
     return this.withLock(`${learnerId}/${courseId}/lesson/${unit.id}`, async () => {

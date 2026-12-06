@@ -27,10 +27,11 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("recall"), text: z.string().trim().max(8000) }),
   z.object({ action: z.literal("read"), sectionId: z.string() }),
   z.object({ action: z.literal("ask"), sectionId: z.string().nullable(), question: z.string().trim().min(1).max(1000) }),
+  z.object({ action: z.literal("rewrite") }),
   z.object({ action: z.literal("quiz"), answers: z.array(z.object({ questionId: z.string(), choice: z.number().int().nullable() })) }),
 ]);
 
-/** Answer a section check, mark a part read, ask about a part, save the end-of-lesson recall, or submit the quiz. */
+/** Answer a section check, mark a part read, ask about a part, rewrite the lesson in the current format, save the end-of-lesson recall, or submit the quiz. */
 export async function POST(req: Request, ctx: Ctx) {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Invalid request" }, { status: 400 });
@@ -42,6 +43,7 @@ export async function POST(req: Request, ctx: Ctx) {
     if (b.action === "check") return Response.json(await nexed.answerLessonCheck(learnerId, courseId, unitId, b.sectionId, b));
     if (b.action === "read") return Response.json(await nexed.markLessonRead(learnerId, courseId, unitId, b.sectionId));
     if (b.action === "ask") return Response.json(await nexed.askAboutLesson(learnerId, courseId, unitId, b.sectionId, b.question));
+    if (b.action === "rewrite") return Response.json(await nexed.rewriteLesson(learnerId, courseId, unitId));
     if (b.action === "recall") return Response.json(await nexed.saveLessonRecall(learnerId, courseId, unitId, b.text));
     return Response.json(await nexed.submitLessonQuiz(learnerId, courseId, unitId, b.answers));
   } catch (e) {
