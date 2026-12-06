@@ -168,7 +168,37 @@ test("structured output is parsed from JSON and retried once when it doesn't mat
     assert.equal(calls.length, 2);
     assert.match(JSON.parse(String(calls[0].init?.body)).input[0].content, /JSON Schema/);
     assert.deepEqual(extractJson('Sure! {"a": 2} hope that helps'), { a: 2 });
+    assert.deepEqual(extractJson('```json\n{"a": 3}\n```'), { a: 3 });
+    // Code blocks inside a JSON string (a programming lesson) must not be taken for a wrapping fence.
+    const lesson = { body: "Try this:\n\n```python\nprint('hi')\n```\n\nThen:\n\n```python\nx = 1\n```" };
+    assert.deepEqual(extractJson(JSON.stringify(lesson, null, 2)), lesson);
+    assert.deepEqual(extractJson("```json\n" + JSON.stringify(lesson) + "\n```"), lesson);
     assert.equal(toInput("s", [{ role: "assistant", content: "hi" }])[0].role, "user");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("structured output asks for strict JSON schema, and falls back to the prompt when refused", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "nexed-cg-"));
+  try {
+    const store = await connectedTokens(dir);
+    let refuse = true;
+    const { f, calls } = fakeFetch((url, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      if (refuse && body.text) return Response.json({ error: { param: "text.format", message: "Unsupported parameter: text.format" } }, { status: 400 });
+      return sse([{ type: "response.output_text.delta", delta: '{"n": 2}' }, { type: "response.completed", response: {} }]);
+    });
+    const llm = new ChatGPTLLM(new ChatGPTTokens(store, f), f);
+    assert.deepEqual(await llm.structured({ system: "s", user: "u", schema: z.object({ n: z.number() }) }), { n: 2 });
+    const first = JSON.parse(String(calls[0].init?.body));
+    assert.equal(first.text.format.type, "json_schema");
+    assert.equal(first.text.format.strict, true);
+    assert.equal(JSON.parse(String(calls[1].init?.body)).text, undefined);
+    // Once refused, later calls skip straight to the prompt-only request.
+    const before = calls.length;
+    await llm.structured({ system: "s", user: "u", schema: z.object({ n: z.number() }) });
+    assert.equal(calls.length, before + 1);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
