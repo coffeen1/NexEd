@@ -1,3 +1,4 @@
+import { demoQuestion, fallbackQuestion } from "./fake-questions";
 import type { Lesson, Scene } from "./lesson";
 import { boardNarration, type Beat } from "./board";
 
@@ -393,22 +394,18 @@ function generic(unitTitle: string, objectives: { id: string; text: string }[]):
       inPractice: "",
       check: i > 0 ? null : {
         kind: "choice" as const,
-        prompt: `Demo check for “${o.text}”: pick “I read the section”.`,
-        options: ["I read the section", "I skipped it", "Not sure"],
+        prompt: (demoQuestion(o.text) ?? fallbackQuestion(o.text)).prompt,
+        options: [...(demoQuestion(o.text) ?? fallbackQuestion(o.text)).options],
         correctIndex: 0,
         explanation: "In a real lesson, this explains why the right answer is right and the tempting one is wrong.",
         keyPoints: [],
       },
     })),
     takeaways: objectives.map((o) => o.text),
-    quiz: objectives.map((o, i) => ({
-      id: `q${i + 1}`,
-      objectiveId: o.id,
-      prompt: `Demo question on “${o.text}”: pick the first option.`,
-      options: ["Correct", "Wrong", "Also wrong"],
-      correctIndex: 0,
-      explanation: "Demo explanation.",
-    })),
+    quiz: objectives.map((o, i) => {
+      const q = demoQuestion(o.text) ?? fallbackQuestion(o.text);
+      return { id: `q${i + 1}`, objectiveId: o.id, prompt: q.prompt, options: [...q.options], correctIndex: 0, explanation: q.explanation };
+    }),
   };
 }
 

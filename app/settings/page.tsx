@@ -94,7 +94,7 @@ function SettingsPage() {
       <p className="muted">Choose which AI account powers your tutor. You can switch at any time; your courses and memory stay the same.</p>
       <p className={`notice ${s.status.ready && !s.status.demo ? "good" : ""}`}>
         {s.status.demo
-          ? "Status: demo mode, no real AI connected."
+          ? "This is a demo, so no AI is connected here and courses use pre-written sample content. When you run NexEd yourself, you connect one of the accounts below."
           : s.status.ready
             ? `Status: ready, using ${s.provider === "chatgpt" ? "ChatGPT" : "the Anthropic API"}.`
             : s.provider === "chatgpt"
@@ -155,12 +155,12 @@ function SettingsPage() {
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h3 style={{ margin: 0 }}>Claude API key</h3>
-          {s.provider === "anthropic" && (s.anthropic.apiKeySet || s.anthropic.demoMode) && <span className="pill" style={{ flex: "none", width: "auto" }}>In use</span>}
+          {s.provider === "anthropic" && s.anthropic.apiKeySet && !s.anthropic.demoMode && <span className="pill" style={{ flex: "none", width: "auto" }}>In use</span>}
         </div>
         <p className="small muted">Pay as you go with a Claude API key (model: {s.anthropic.model}). Billed per token to your Claude Console account.</p>
         {s.anthropic.demoMode ? (
           <p className="small">
-            Demo mode is on (NEXED_FAKE_LLM=1): instead of Claude, a stand-in returns the same sample real-estate content for every course.
+            Not available in this demo: it runs on pre-written sample content instead of an AI.
           </p>
         ) : s.anthropic.keySource === "server" ? (
           <p className="small">Using the API key set on the server.</p>

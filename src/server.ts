@@ -13,7 +13,7 @@ import { ChatGPTLLM, ChatGPTTokens, ChatGPTUsageLimitError } from "./providers/c
 import { ProviderRouter } from "./providers/router";
 import { aiStatusFrom, NoAIAccountError, type AIStatus } from "./providers/status";
 import { SettingsStore } from "./providers/settings";
-import { LocalIdentity, UnauthorizedError, type Identity } from "./platform/identity";
+import { DemoVisitorIdentity, LocalIdentity, UnauthorizedError, type Identity } from "./platform/identity";
 import { QuotaExceededError } from "./platform/entitlements";
 
 /**
@@ -94,7 +94,7 @@ export async function aiStatus(): Promise<AIStatus> {
 }
 
 /** Self-hosted mode has a single learner. A hosted build plugs its auth provider in here. */
-const identity: Identity = new LocalIdentity();
+const identity: Identity = isDemoMode() ? new DemoVisitorIdentity() : new LocalIdentity();
 
 export async function currentLearnerId(req?: Request): Promise<string> {
   return identity.learnerId(req);

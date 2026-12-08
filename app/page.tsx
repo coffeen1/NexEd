@@ -82,6 +82,35 @@ export default function Home() {
           )}
         </>
       )}
+      <HowItWorks />
     </>
+  );
+}
+
+const STEPS: [string, string][] = [
+  ["Measures", "A short placement quiz finds what you already know, so the plan skips it."],
+  ["Plans", "A full course of modules and units, ordered so each builds on the last, highest-value material first."],
+  ["Teaches", "Lessons with narrated whiteboard videos, worked examples and questions as you go, then an AI tutor that checks you can use it."],
+  ["Remembers", "Tracks what you've mastered and schedules reviews just before you'd forget."],
+];
+
+function HowItWorks() {
+  return (
+    <section className="how">
+      <h2>How it works</h2>
+      <div className="grid how-steps">
+        {STEPS.map(([title, text], i) => (
+          <div key={title} className="card">
+            <p className="how-num">{i + 1}</p>
+            <h3>{title}</h3>
+            <p className="small muted">{text}</p>
+          </div>
+        ))}
+      </div>
+      <figure className="how-shot">
+        <img src="/home/lesson-preview.jpg" alt="A NexEd lesson: a narrated whiteboard video above a written explanation" width={1600} height={1000} />
+        <figcaption className="small muted">A lesson from the sample real estate course. Students in a class can also import their Canvas course and get a study plan built around their exam dates.</figcaption>
+      </figure>
+    </section>
   );
 }

@@ -138,7 +138,7 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
         </p>
       )}
       <p className="small muted">
-        This is the slow, careful part. NexEd searches the web for real job postings, syllabi and exam outlines at your target level and checks every source, researches the field from that evidence, maps what depends on what, drafts your course, has an independent expert review tear it apart, then fixes what the review found. Each step thinks for a while, so expect several minutes in total. You can leave this page open and come back.
+        {course.demo ? <><strong>Demo:</strong> each step below is simulated with sample content, so it only takes a few seconds. With an AI connected, this is the slow, careful part:</> : "This is the slow, careful part."} NexEd searches the web for real job postings, syllabi and exam outlines at your target level and checks every source, researches the field from that evidence, maps what depends on what, drafts your course, has an independent expert review tear it apart, then fixes what the review found.{!course.demo && " Each step thinks for a while, so expect several minutes in total. You can leave this page open and come back."}
       </p>
       <ol className="pipeline">
         {pipeline.stages.map((s) => (
@@ -148,7 +148,7 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
               <strong>{s.title}</strong>
               {s.status === "done" && s.seconds != null && <span className="small muted"> · {s.seconds} s</span>}
               {s.status === "next" && !error && <span className="small muted"> · thinking… {elapsed} s</span>}
-              <div className="small muted">{s.status === "done" ? s.summary : s.doing}</div>
+              <div className="small muted">{s.status === "done" ? stageSummary(s.summary, !!course.demo) : s.doing}</div>
             </div>
           </li>
         ))}
@@ -162,7 +162,7 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
           {pipeline.findings.demand.length > 0 && <p className="muted">Most in demand: {pipeline.findings.demand.join("; ")}</p>}
         </details>
       )}
-      {pipeline.sources && <SourceList sources={pipeline.sources} />}
+      {pipeline.sources && <SourceList sources={pipeline.sources} demo={!!course.demo} />}
       {error && (
         <>
           <p className="error">{error}</p>
@@ -174,7 +174,20 @@ function Planning({ courseId, course, initial, onDone }: { courseId: string; cou
   );
 }
 
-function SourceList({ sources }: { sources: NonNullable<PublicPipeline["sources"]> }) {
+/** The demo's research step uses made-up sources, so don't present them as a live web search. */
+function stageSummary(summary: string | null | undefined, demo: boolean) {
+  if (demo && summary?.startsWith("Checked ")) return "In the demo, sample sources stand in for this step. With an AI connected, NexEd searches the live web for real job postings, syllabi and exam outlines and checks every link.";
+  return summary;
+}
+
+function SourceList({ sources, demo }: { sources: NonNullable<PublicPipeline["sources"]>; demo: boolean }) {
+  if (demo)
+    return (
+      <details className="small">
+        <summary><strong>Sources</strong> <span className="muted">{sources.total} made-up examples for the demo</span></summary>
+        <ul>{sources.top.map((s) => <li key={s.url}>{s.title} <span className="muted">· {s.kind}</span></li>)}</ul>
+      </details>
+    );
   return (
     <details className="small">
       <summary>
@@ -230,7 +243,7 @@ function Dashboard({ courseId, data, onChange }: { courseId: string; onChange: (
         <p className="notice">
           {data.course.class
             ? "Demo content: a canned study plan for the sample class, made without an AI. Run NexEd on your computer with ChatGPT connected to study your own class."
-            : <>Demo content: this sample course was made without an AI, so it isn&apos;t about “{data.course.request.topic}”. Connect an AI account and start a new course for a real one.</>}
+            : <>Demo content: a sample course written ahead of time to show how NexEd works. With an AI account connected, every course is built for your own topic and level.</>}
         </p>
       )}
       {data.links?.prepFor && <PrepBanner prepFor={data.links.prepFor} />}
@@ -259,12 +272,12 @@ function Dashboard({ courseId, data, onChange }: { courseId: string; onChange: (
         </div>
         <div className="stat"><div className="value">{plan.learning.sessionsCompleted}</div><div className="label">sessions completed</div></div>
         <div className="stat"><div className="value">{plan.reviews.length}</div><div className="label">reviews due</div></div>
-        <div className="stat" title="Estimated at list prices from the tokens each AI call used">
+        {!data.course.demo && <div className="stat" title="Estimated at list prices from the tokens each AI call used">
           <div className="value">{usd(plan.usage.totals.costUsd)}</div>
           <div className="label">
             AI cost so far{progress.totalMinutes >= 30 ? ` · ${usd(plan.usage.totals.costUsd / (progress.totalMinutes / 60))}/study hour` : ""}
           </div>
-        </div>
+        </div>}
       </div>
 
       {error && <p className="error">{error}</p>}
@@ -316,7 +329,7 @@ function Dashboard({ courseId, data, onChange }: { courseId: string; onChange: (
 
       <h2>Your curriculum</h2>
       <p className="small muted"><strong>Strategy:</strong> {curriculum.strategy}</p>
-      {data.planning.review && <PlanBuilt planning={data.planning} courseId={courseId} />}
+      {data.planning.review && <PlanBuilt planning={data.planning} courseId={courseId} demo={!!data.course.demo} />}
       <RevisePlan courseId={courseId} />
       {curriculum.modules.map((m) => (
         <div key={m.id} className="card">
@@ -390,7 +403,7 @@ function Dashboard({ courseId, data, onChange }: { courseId: string; onChange: (
         ))}
       </div>
 
-      {plan.usage.totals.calls > 0 && (
+      {plan.usage.totals.calls > 0 && !data.course.demo && (
         <details className="card small">
           <summary><strong>AI usage breakdown</strong> <span className="muted">{plan.usage.totals.calls} calls · {usd(plan.usage.totals.costUsd)}</span></summary>
           <table className="usage">
@@ -480,14 +493,14 @@ function WeakSpots({ skills, drillAvailable, busy, onDrill }: { skills: SkillRep
   );
 }
 
-function PlanBuilt({ planning, courseId }: { planning: PublicPipeline; courseId: string }) {
+function PlanBuilt({ planning, courseId, demo }: { planning: PublicPipeline; courseId: string; demo: boolean }) {
   const r = planning.review!;
   return (
     <details className="card small">
       <summary><strong>How this plan was built</strong> <span className="muted">{planning.stages.map((x) => STAGE_SHORT[x.stage] ?? x.stage).join(" → ")}</span></summary>
       <ul>
         {planning.stages.filter((s) => s.summary).map((s) => (
-          <li key={s.stage}><strong>{s.title}:</strong> {s.summary}</li>
+          <li key={s.stage}><strong>{s.title}:</strong> {stageSummary(s.summary, demo)}</li>
         ))}
       </ul>
       {planning.findings && (
@@ -496,7 +509,7 @@ function PlanBuilt({ planning, courseId }: { planning: PublicPipeline; courseId:
           <ul>{planning.findings.targetPerformances.map((t) => <li key={t}>{t}</li>)}</ul>
         </>
       )}
-      {planning.sources && <SourceList sources={planning.sources} />}
+      {planning.sources && <SourceList sources={planning.sources} demo={demo} />}
       <p className="muted">
         Review scores (of 5): coverage {r.scores.coverage}, sequencing {r.scores.sequencing}, efficiency {r.scores.efficiency}, rigour {r.scores.rigor}, real-world application {r.scores.application}.
       </p>

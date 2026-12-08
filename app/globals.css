@@ -353,3 +353,13 @@ details.extra p { margin: 8px 0 0; }
 .unit-why { color: var(--text); opacity: 0.8; margin: 2px 0; }
 .module-why { margin-top: -4px; }
 .prep-banner { border-color: var(--accent); }
+
+/* Home page: how it works */
+.how { margin-top: 36px; }
+.how-steps { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.how-steps .card { margin: 0; }
+.how-num { margin: 0 0 4px; font-weight: 700; color: var(--accent, #2f5bea); }
+.how-steps h3 { margin: 0 0 6px; }
+.how-shot { margin: 20px 0 0; }
+.how-shot img { width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--border); display: block; }
+.how-shot figcaption { margin-top: 8px; }

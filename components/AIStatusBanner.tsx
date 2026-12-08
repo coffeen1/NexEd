@@ -23,8 +23,7 @@ export function AIStatusBanner() {
       <span>
         {status.demo ? (
           <>
-            <strong>Demo mode.</strong> No AI is connected, so every course shows the same sample content (a real-estate course, or the sample finance class), whatever you enter. Restart without{" "}
-            <code>NEXED_FAKE_LLM=1</code> and connect an AI account to get real courses.
+            <strong>This is a demo.</strong> No AI runs here: you&apos;ll click through two sample courses (real estate finance and a college finance class) with pre-written content. With an AI account connected, NexEd builds a course like this for any topic.
           </>
         ) : (
           <>
@@ -32,7 +31,7 @@ export function AIStatusBanner() {
           </>
         )}
       </span>
-      {!onSettings && (
+      {!onSettings && !status.demo && (
         <Link href="/settings" className="btn btn-small">
           Set up AI account
         </Link>

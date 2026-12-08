@@ -8,6 +8,8 @@ import { api } from "@/lib/api";
 import { LEVEL_LABELS as LABELS } from "@/lib/levels";
 import { LEVELS, type Course } from "@/src/engine/types";
 
+const DEMO_TOPIC = "Real estate finance";
+
 export default function NewCourse() {
   const router = useRouter();
   const [form, setForm] = useState({ topic: "", currentLevel: "beginner", targetLevel: "expert", hoursPerWeek: 5, goal: "", background: "", placement: true });
@@ -15,6 +17,8 @@ export default function NewCourse() {
   const [error, setError] = useState("");
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
   const status = useAIStatus();
+  // The demo has one sample course, so the topic is fixed rather than silently ignored.
+  const topic = status?.demo ? DEMO_TOPIC : form.topic;
   const levelProblem = LEVELS.indexOf(form.targetLevel as (typeof LEVELS)[number]) <= LEVELS.indexOf(form.currentLevel as (typeof LEVELS)[number]) ? "Pick a target level above your current level." : "";
 
   async function submit(e: React.FormEvent) {
@@ -23,7 +27,7 @@ export default function NewCourse() {
     setBusy(true);
     setError("");
     try {
-      const { course } = await api<{ course: Course }>("/api/courses", form);
+      const { course } = await api<{ course: Course }>("/api/courses", { ...form, topic });
       router.push(`/courses/${course.id}`);
     } catch (err) {
       setError((err as Error).message);
@@ -48,11 +52,11 @@ export default function NewCourse() {
       <h1>What do you want to learn?</h1>
       {status?.demo && (
         <p className="notice">
-          Demo mode: whatever you type, you&apos;ll get the same sample real-estate course. Connect an AI account for a real one.
+          This demo has one sample course, real estate finance, so the topic is fixed. Pick your levels and click through: it works the same way for any topic when NexEd runs with an AI account.
         </p>
       )}
       <label htmlFor="topic">Topic</label>
-      <input id="topic" required minLength={2} placeholder="e.g. Real estate finance" value={form.topic} onChange={(e) => set("topic", e.target.value)} />
+      <input id="topic" required minLength={2} placeholder="e.g. Real estate finance" value={topic} readOnly={!!status?.demo} onChange={(e) => set("topic", e.target.value)} />
       <div className="row">
         <div>
           <label htmlFor="cur">Your level now</label>

@@ -6,6 +6,7 @@ import type { Curriculum, PlacementQuiz, SessionReview, UnitCheck } from "./type
 import { ITEM_CHECK_SYSTEM, type ItemCheck } from "./quiz-quality";
 import { LESSON_QA_SYSTEM, LESSON_SYSTEM } from "./lesson";
 import { fakeLesson } from "./fake-lesson";
+import { demoQuestion, fallbackQuestion } from "./fake-questions";
 import { CRITIQUE_SYSTEM, MAP_SYSTEM, REFINE_SYSTEM, RESEARCH_SYSTEM, type Critique, type DomainAnalysis, type KnowledgeGraph } from "./curriculum-pipeline";
 import { LESSON_PLAN_SYSTEM, VERIFY_SYSTEM, type LessonPlan, type Verification } from "./lesson-plan";
 import { STUDY_GUIDE_SYSTEM } from "../class/prompts";
@@ -128,7 +129,7 @@ function fakeCurriculum(): Curriculum {
         summary: "Leverage and its risks.",
         units: [
           { id: "m2u1", title: "DSCR and LTV", summary: "How lenders size loans.", objectives: [{ id: "m2u1o1", text: "Compute DSCR and max loan size" }], prerequisites: ["m1u2"], estimatedMinutes: 45, priority: "core", domain: "math_procedural", alreadyKnown: false },
-          { id: "m2u2", title: "History of mortgage markets", summary: "Context.", objectives: [{ id: "m2u2o1", text: "Describe the 2008 CMBS crisis" }], prerequisites: [], estimatedMinutes: 20, priority: "optional", domain: "math_procedural", alreadyKnown: false },
+          { id: "m2u2", title: "History of mortgage markets", summary: "Context.", objectives: [{ id: "m2u2o1", text: "Describe the 2008 CMBS crisis" }], prerequisites: ["m2u1"], estimatedMinutes: 20, priority: "optional", domain: "math_procedural", alreadyKnown: false },
         ],
       },
     ],
@@ -136,24 +137,46 @@ function fakeCurriculum(): Curriculum {
 }
 
 function fakeCheck(user: string): UnitCheck {
-  const ids = [...new Set([...user.matchAll(/\[(m\d+u\d+o\d+)\]/g)].map((m) => m[1]))];
+  const objectives = [...new Map([...user.matchAll(/^- \[([^\]]+)\] (.+)$/gm)].map((m) => [m[1], m[2]])).entries()];
   return {
-    questions: ids.map((id, i) => ({ id: `q${i + 1}`, objectiveId: id, prompt: `Check for ${id}: pick the first option.`, options: ["Correct", "Wrong", "Also wrong", "Nope"], correctIndex: 0 })),
+    questions: objectives.map(([id, text], i) => {
+      const q = demoQuestion(text) ?? fallbackQuestion(text);
+      return { id: `q${i + 1}`, objectiveId: id, prompt: q.prompt, options: [...q.options], correctIndex: 0 };
+    }),
   };
 }
 
-/** The fake quizzes always key the first option, so the fake solver answers 0. */
+/** Hand-written reasons for the demo units, so the course page reads like a real one. */
+const UNIT_WHY: Record<string, string> = {
+  "Net operating income": "Every valuation, loan and deal decision later in the course starts from this one number.",
+  "Cap rates": "Cap rates turn NOI into a price, which is how you'll judge whether a building is worth buying.",
+  "DSCR and LTV": "Lenders size every loan with these two tests, so they decide how much you can borrow.",
+  "History of mortgage markets": "Optional context: why lenders are strict about DSCR and LTV today.",
+  "Real estate taxes": "Depreciation changes what you actually keep, so it matters when you compare deals.",
+  "Pricing a semiannual coupon bond": "Quiz 4 is mostly this, and every bond question builds on it.",
+  "Yield to maturity and price behaviour": "Quiz 4 always has a premium, discount or par question, and Midterm 2 asks for YTM.",
+  "NPV vs IRR for mutually exclusive projects": "Midterm 2's long problem is NPV vs IRR.",
+  "The dividend discount model": "Midterm 2 and the final each have a dividend discount model problem.",
+  "CAPM and the cost of equity": "The final emphasises Module 6, and CAPM gives the required return the DDM needs.",
+};
+const MODULE_WHY: Record<string, string> = {
+  "Cash flow foundations": "You can't value or finance a property until you can measure what it earns.",
+  Debt: "Most deals use a loan, and the lender's rules shape both the price and the risk.",
+};
+
 /** Orientation for whatever curriculum is in the prompt, with two demo prerequisites. */
 function fakeOrientation(user: string): Orientation {
+  const forClass = /Course: FIN 3010/.test(user);
   const modules: Orientation["modules"] = [];
   for (const line of user.split("\n")) {
     const m = line.match(/^Module (\S+): (.+?):/);
-    if (m) modules.push({ moduleId: m[1], why: `This module (${m[2]}) gives you the tools the next one builds on.`, units: [] });
+    if (m) modules.push({ moduleId: m[1], why: MODULE_WHY[m[2]] ?? (forClass ? `This part of the class is on your upcoming exams.` : `It builds the skills the rest of the course relies on.`), units: [] });
     const u = line.match(/^\s+Unit (\S+): (.+?):/);
-    if (u && modules.length) modules[modules.length - 1].units.push({ unitId: u[1], why: `You learn ${u[2].toLowerCase()} here because later units use it on real deals.` });
+    if (u && modules.length) modules[modules.length - 1].units.push({ unitId: u[1], why: UNIT_WHY[u[2]] ?? `Later units build on ${u[2]}.` });
   }
   const first = modules[0]?.units[0]?.unitId ?? "m1u1";
   const second = modules[0]?.units[1]?.unitId ?? first;
+  if (forClass) return { ...CLASS_ORIENTATION, modules, prerequisites: CLASS_ORIENTATION.prerequisites.map((p) => ({ ...p, usedIn: [first, second] })) };
   return {
     whatThisIs: "This course teaches you to judge whether a property is worth buying, the way a professional investor does: from the cash it produces, how it is valued, and how the loan changes the risk.",
     bigPicture: "First you learn how a property makes money (net operating income). Then you turn that income into a value (cap rates). Finally you add debt and see how lenders size loans and how leverage raises both returns and risk. Each step uses the one before, and the module projects have you underwrite real-looking deals.",
@@ -189,6 +212,40 @@ function fakeOrientation(user: string): Orientation {
   };
 }
 
+const CLASS_ORIENTATION: Orientation = {
+  whatThisIs: "This is an exam-prep plan for FIN 3010, built from the class material: it gets you ready for Quiz 4 on bonds first, then Midterm 2 and the final, in your instructor's notation.",
+  bigPicture: "Everything in this class is time value of money: a price is the present value of the cash a security pays. You start with bonds because Quiz 4 is soonest, then use the same idea to rank projects (NPV vs IRR) and value stocks (the dividend discount model), and finish with CAPM, which supplies the discount rate.",
+  modules: [],
+  prerequisites: [
+    {
+      id: "p1",
+      name: "Time value of money",
+      needed: "Discount a single future amount to today and value a level annuity.",
+      why: "Bond, NPV and stock prices are all present values.",
+      usedIn: [],
+      levelNeeded: "beginner",
+      hoursToLearn: 2,
+      questions: [
+        { id: "p1q1", prompt: "What is $1,100 received in one year worth today at a 10% rate?", options: ["$1,000", "$990", "$1,210", "$1,100"], correctIndex: 0 },
+        { id: "p1q2", prompt: "Which is worth more today at a positive interest rate?", options: ["$100 today", "$100 in one year", "They are equal", "It depends on inflation only"], correctIndex: 0 },
+      ],
+    },
+    {
+      id: "p2",
+      name: "Financial calculator basics",
+      needed: "Enter N, I/Y, PMT and FV and solve for PV (or for I/Y).",
+      why: "Quiz 4 allows a calculator but no formula sheet.",
+      usedIn: [],
+      levelNeeded: "beginner",
+      hoursToLearn: 1,
+      questions: [
+        { id: "p2q1", prompt: "On a financial calculator, which key holds the number of periods?", options: ["N", "PMT", "FV", "I/Y"], correctIndex: 0 },
+        { id: "p2q2", prompt: "To find a bond's price, which value do you solve for?", options: ["PV", "FV", "PMT", "N"], correctIndex: 0 },
+      ],
+    },
+  ],
+};
+
 function fakeBridge(user: string): Bridge {
   const prefix = user.match(/Id prefix: (\S+)/)?.[1] ?? "b1";
   const ids = [...new Set([...user.matchAll(/^- \[(p\d+)\] ([^(]+)/gm)].map((m) => `${m[1]}|${m[2].trim()}`))];
@@ -201,9 +258,9 @@ function fakeBridge(user: string): Bridge {
       return {
         id,
         title: name,
-        summary: `${name}, just enough for this course, practised on property numbers.`,
+        summary: `${name}, just enough for this course, practised on its own examples.`,
         objectives: [
-          { id: `${id}o1`, text: `Use ${name.toLowerCase()} on a property example` },
+          { id: `${id}o1`, text: `Use ${name.toLowerCase()} on an example from this course` },
           { id: `${id}o2`, text: `Explain where the course relies on ${name.toLowerCase()}` },
         ],
         prerequisites: i > 0 ? [`${prefix}u${i}`] : [],
