@@ -1,3 +1,4 @@
+import { isOpenToPublic } from "@/src/platform/access-gate";
 import { z } from "zod";
 import { browserLoginBlockedReason, browserLoginView, forgetBrowserLogin, startBrowserLogin } from "@/src/class/browser-login";
 import { canvasBlockedReason, canvasErrorResponse } from "@/src/class/server";
@@ -25,6 +26,7 @@ export async function POST(req: Request) {
 
 /** Sign out: forget the session and delete the sign-in window's saved browser profile. */
 export async function DELETE() {
+  if (isOpenToPublic()) return Response.json({ error: "Settings can't be changed on the public demo." }, { status: 403 });
   await forgetBrowserLogin({ clearProfile: true });
   return Response.json({ ok: true });
 }

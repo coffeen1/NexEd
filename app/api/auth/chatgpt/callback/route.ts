@@ -1,9 +1,10 @@
-import { completeSignIn } from "@/src/providers/chatgpt-auth";
+import { completeSignIn, isChatGPTSignInAllowed } from "@/src/providers/chatgpt-auth";
 import { listChatGPTModels } from "@/src/providers/chatgpt-llm";
 import { hasAnthropicCredentials, providers } from "@/src/server";
 
 /** OpenAI redirects here (on 127.0.0.1) after the learner approves plan usage. */
 export async function GET(req: Request) {
+  if (!isChatGPTSignInAllowed()) return Response.json({ error: "ChatGPT sign-in is only available on self-hosted installs." }, { status: 403 });
   const url = new URL(req.url);
   const { settings, pending, tokens } = providers();
   const state = url.searchParams.get("state") ?? "";
