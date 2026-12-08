@@ -88,7 +88,7 @@ You can also read the profile, journal and plan in the app from a course's **Mem
    - **Real tutoring:** `NEXED_ACCESS_PASSWORD` (a password you share with testers; every page asks for it once and remembers it for 30 days), then paste a Claude API key on the app's **AI account** page, or set `ANTHROPIC_API_KEY` here. Hosted deployments with no password and no demo mode refuse all requests, so nobody can spend your AI credits by finding the URL.
 4. Redeploy.
 
-On Vercel, hosted mode is on automatically (`VERCEL=1`, or set `NEXED_HOSTED=1` elsewhere): ChatGPT plan sign-in is off (OpenAI only allows it for apps you run yourself, and it redirects to `127.0.0.1`). Everyone who can open the site shares one learner, which is fine for a prototype; real accounts come with Auth.js (see `docs/ARCHITECTURE.md`).
+On Vercel, hosted mode is on automatically (`VERCEL=1`, or set `NEXED_HOSTED=1` elsewhere): ChatGPT plan sign-in is off (OpenAI only allows it for apps you run yourself, and it redirects to `127.0.0.1`). In demo mode each browser gets its own sample courses (a `nexed_visitor` cookie), so public visitors don't see each other's work. Otherwise everyone who can open the site shares one learner, which is fine for a password-protected prototype; real accounts come with Auth.js (see `docs/ARCHITECTURE.md`).
 
 ## How it works
 
