@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Scene } from "@/src/engine/lesson";
-import { spokenCues } from "@/src/engine/board";
+import { captionAt, spokenCues } from "@/src/engine/board";
 import { Board } from "./Board";
 import { STUDIO_VOICES, pickBrowserVoice, studioNarrator, type Clip, type LoadState, type StudioVoice, type VoiceMode } from "@/lib/narrator";
 
@@ -371,6 +371,7 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
   const visible = !started ? n : Array.from({ length: n }, (_, k) => k).filter((k) => offset >= appearAt(cues[i][k] ?? 0, durations[i])).length;
   const silent = mode === "off" || (mode === "browser" && !canSpeak);
   const showCaptions = captionPref ?? silent;
+  const caption = captionAt(scene.narration, offset, durations[i] - GAP);
   const ended = started && !playing && t >= total - 0.05;
   const loadingVoice = playing && mode === "studio" && load.status === "loading" && !ready[i];
   const hoverScene = hover ? locate(hover.t, durations).i : -1;
@@ -400,17 +401,17 @@ export function Explainer({ scenes, onFinished }: { scenes: Scene[]; onFinished?
           <div className="stage-bg" aria-hidden><span className="orb a" /><span className="orb b" /></div>
           <div className="chapter-chip">{i + 1} / {scenes.length}</div>
           {scene.layout === "board" ? <Board key={i} scene={scene} offset={offset} speaking={durations[i] - GAP} started={started} /> : <SceneView key={i} scene={scene} visible={visible} />}
-          {showCaptions && started && <div className="caption">{scene.narration}</div>}
-          {!started && (
-            <div className="stage-play" aria-hidden>
-              <span>▶</span>
-              <small>Watch · {clock(total)}</small>
-            </div>
+          {started && !ended && <div className="stage-brand" aria-hidden>NexEd</div>}
+          {showCaptions && started && !ended && (
+            <div className="caption" key={`${i}-${caption}`}>{caption}</div>
           )}
-          {ended && (
-            <div className="stage-play" aria-hidden>
-              <span>↺</span>
-              <small>Replay</small>
+          {(!started || ended) && (
+            <div className={`stage-play${ended ? " is-ended" : ""}`} aria-hidden>
+              <span className="stage-play-btn">{ended ? "↺" : "▶"}</span>
+              <span className="stage-play-text">
+                <strong>{ended ? "Watch again" : "Watch the explainer"}</strong>
+                <small>{clock(total)} · {scenes.length} {scenes.length === 1 ? "chapter" : "chapters"}</small>
+              </span>
             </div>
           )}
           {(loadingVoice || (buffering && playing)) && (
@@ -537,7 +538,7 @@ function SceneView({ scene, visible }: { scene: Scene; visible: number }) {
       return (
         <div className="scene scene-highlight">
           <h4 className="scene-heading">{scene.heading}</h4>
-          <div className={`big ${cls(0)}`}>{scene.items[0]}</div>
+          <div className={`big${(scene.items[0] ?? "").length > 24 ? " long" : ""} ${cls(0)}`}>{scene.items[0]}</div>
           {scene.items[1] && <p className={cls(1)}>{scene.items[1]}</p>}
         </div>
       );

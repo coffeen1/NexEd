@@ -163,15 +163,22 @@ function placePage(items: { k: number; b: Beat }[], into: Map<string, Placed>) {
   const squeeze = want > lineRoom ? lineRoom / want : 1;
   // A short list sits a little above the middle of the board rather than hugging the top.
   let y = TOP + (nodes.length ? 0 : Math.max(0, (lineRoom - want * squeeze) * 0.4));
-  for (const { k, b } of lines) {
+  const placed = lines.map(({ k, b }) => {
     const formula = b.action === "formula";
     const room = BOARD_W - LEFT - 40;
     const size = Math.min((formula ? 50 : 38) * Math.max(0.62, squeeze), room / Math.max(1, b.text.length * 0.56));
     const h = lineH(b) * squeeze;
     const w = Math.min(BOARD_W - LEFT - 20, textWidth(b.text, size) + (formula ? 30 : 10));
-    into.set(b.id, { beat: k, id: b.id, kind: formula ? "formula" : "write", text: b.text, box: { x: LEFT, y: y + (h - size * 1.25) / 2, w, h: size * 1.25 }, color: formula ? "#ffffff" : "#e8ecff" });
+    const box = { x: LEFT, y: y + (h - size * 1.25) / 2, w, h: size * 1.25 };
     y += h;
-  }
+    return { k, b, formula, box };
+  });
+  // The lines stay left-aligned with each other, but the block as a whole sits
+  // in the middle of the board, so a short list doesn't leave the right half empty.
+  const widest = Math.max(0, ...placed.map((x) => x.box.w));
+  const shift = Math.max(0, (BOARD_W - widest) / 2 - LEFT);
+  for (const { k, b, formula, box } of placed)
+    into.set(b.id, { beat: k, id: b.id, kind: formula ? "formula" : "write", text: b.text, box: { ...box, x: box.x + shift }, color: formula ? "#ffffff" : "#e8ecff" });
   if (!nodes.length) return;
   const rows = nodes.length > 4 ? [nodes.slice(0, Math.ceil(nodes.length / 2)), nodes.slice(Math.ceil(nodes.length / 2))] : [nodes];
   const bandTop = lines.length ? Math.max(y + 20, BOTTOM - nodeBand) : TOP + (area - nodeBand) / 2;
@@ -263,4 +270,23 @@ export function spokenCues(items: string[], narration: string): number[] {
   const res: number[] = [];
   for (let k = 0; k < n; k++) res.push(Math.min(0.92, Math.max(out[k]!, k ? res[k - 1] + 0.04 : 0)));
   return res;
+}
+
+/**
+ * The caption line for a moment in a scene: one sentence at a time, like a
+ * video's subtitles, rather than the whole paragraph covering the picture.
+ * Sentences are timed by their share of the scene's words.
+ */
+export function captionAt(narration: string, offset: number, speaking: number): string {
+  const sentences = narration.trim().split(/(?<=[.!?]["')\]]?)\s+/).filter(Boolean);
+  if (sentences.length <= 1) return narration.trim();
+  const counts = sentences.map((x) => x.trim().split(/\s+/).filter(Boolean).length);
+  const all = counts.reduce((a, b) => a + b, 0) || 1;
+  const at = (Math.max(0, offset) / Math.max(0.1, speaking)) * all;
+  let acc = 0;
+  for (let k = 0; k < sentences.length; k++) {
+    acc += counts[k];
+    if (at < acc) return sentences[k];
+  }
+  return sentences[sentences.length - 1];
 }

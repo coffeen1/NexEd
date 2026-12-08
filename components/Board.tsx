@@ -8,8 +8,7 @@ import { BOARD_H, BOARD_W, beatStarts, drawTime, edgePoint, layoutBoard, type Bo
  * Renders one instant of a whiteboard scene (src/engine/board.ts). It is a
  * pure function of the time into the scene, so scrubbing, pausing and speed
  * changes just work: each beat's drawing starts as its sentence starts and
- * strokes itself in, a pen dot follows whatever is being drawn, and a
- * spotlight lasts for its own sentence only. Before the video starts the
+ * strokes itself in, and a spotlight lasts for its own sentence only. Before the video starts the
  * finished board shows as the poster frame.
  */
 
@@ -54,7 +53,7 @@ function roughEllipse(b: Box, seed: number) {
   return `M${pts.join(" L")}`;
 }
 
-/** Point at fraction p along a polyline-ish path, approximated by its endpoints for the pen dot. */
+/** Point at fraction p of the way from a to b. */
 const lerp = (a: { x: number; y: number }, b: { x: number; y: number }, p: number) => ({ x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p });
 
 export function Board({ scene, offset, speaking, started }: { scene: Scene; offset: number; speaking: number; started: boolean }) {
@@ -78,22 +77,6 @@ export function Board({ scene, offset, speaking, started }: { scene: Scene; offs
   const els: Placed[] = [...layout.elements.values()].filter((e) => onPage(e.beat));
   const marks = beats.map((b, k) => ({ b, k })).filter(({ b, k }) => onPage(k) && ["arrow", "circle", "underline", "cross"].includes(b.action));
   const spot = started && current >= 0 && beats[current].action === "spotlight" ? layout.elements.get(beats[current].target) : undefined;
-
-  // The pen: at the tip of whatever the current beat is drawing.
-  let pen: { x: number; y: number } | null = null;
-  if (started && current >= 0 && progress(current) < 1) {
-    const b = beats[current];
-    const p = ease(progress(current));
-    const el = layout.elements.get(b.id) ?? layout.elements.get(b.target);
-    if (b.action === "arrow") {
-      const from = layout.elements.get(b.target)!;
-      const to = layout.elements.get(b.to)!;
-      pen = lerp(edgePoint(from.box, to.box), edgePoint(to.box, from.box, 14), p);
-    } else if (el && b.action !== "spotlight") {
-      const bx = el.box;
-      pen = b.action === "node" ? { x: bx.x + bx.w * p, y: bx.y + (p < 0.5 ? 0 : bx.h) } : { x: bx.x + Math.min(bx.w, bx.w * p + 6), y: bx.y + bx.h * (b.action === "circle" ? 0.1 : 0.8) };
-    }
-  }
 
   return (
     <div className="scene scene-board">
@@ -187,7 +170,6 @@ export function Board({ scene, offset, speaking, started }: { scene: Scene; offs
           </g>
         )}
 
-        {pen && <circle cx={pen.x} cy={pen.y} r={7} fill="#ff6b6b" filter={`url(#${uid}-glow)`} className="board-pen" />}
       </svg>
     </div>
   );
