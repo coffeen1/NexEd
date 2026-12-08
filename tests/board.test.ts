@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { BOARD_H, BOARD_W, beatStarts, boardNarration, layoutBoard, repairBeats, spokenCues, type Beat } from "../src/engine/board";
+import { BOARD_H, BOARD_W, beatStarts, boardNarration, captionAt, layoutBoard, repairBeats, spokenCues, type Beat } from "../src/engine/board";
 import { fakeLesson } from "../src/engine/fake-lesson";
 import { repairScene, type Scene } from "../src/engine/lesson";
 import { clipName } from "../lib/narrator";
@@ -88,4 +88,22 @@ test("demo board scenes still match their pre-recorded narration", () => {
       }
   }
   assert.ok(boards >= 3);
+});
+
+test("captions show one sentence at a time, timed by word share", () => {
+  const n = "Start with rent. Take off vacancy and bad debt to get what you collect. NOI is $1.5 million.";
+  assert.equal(captionAt(n, 0, 10), "Start with rent.");
+  assert.equal(captionAt(n, 4, 10), "Take off vacancy and bad debt to get what you collect.");
+  assert.equal(captionAt(n, 9.9, 10), "NOI is $1.5 million.");
+  assert.equal(captionAt(n, 99, 10), "NOI is $1.5 million.");
+  assert.equal(captionAt("Just one line", 1, 10), "Just one line");
+});
+
+test("written lines sit centred as a block on the board", () => {
+  const { elements } = layoutBoard(repairBeats([beat("a", "write", "x", "Short line"), beat("b", "write", "y", "A somewhat longer line")]));
+  const a = elements.get("x")!.box;
+  const b = elements.get("y")!.box;
+  assert.equal(a.x, b.x);
+  const widest = Math.max(a.w, b.w);
+  assert.ok(Math.abs(a.x + widest / 2 - BOARD_W / 2) < 1);
 });

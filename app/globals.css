@@ -255,6 +255,8 @@ details.extra p { margin: 8px 0 0; }
 .scene-highlight { align-items: center; text-align: center; }
 .scene-highlight .scene-heading::after { left: 50%; margin-left: -3.5cqw; }
 .scene-highlight .big { font-size: 5cqw; font-weight: 800; letter-spacing: -0.02em; padding: 2.6cqw 4cqw; border-radius: 2cqw; background: linear-gradient(135deg, rgba(142, 166, 255, 0.18), rgba(197, 139, 255, 0.14)); border: 1px solid rgba(190, 200, 255, 0.35); box-shadow: 0 0 6cqw -1cqw rgba(120, 140, 255, 0.55); }
+.scene-highlight .big { max-width: 90%; text-wrap: balance; }
+.scene-highlight .big.long { font-size: 3.8cqw; }
 .scene-highlight .big.in { opacity: 1; }
 .scene-highlight p { margin: 2.6cqw 0 0; font-size: 2.3cqw; color: #c9d2ff; }
 /* Bullets */
@@ -285,13 +287,20 @@ details.extra p { margin: 8px 0 0; }
 .connector { position: relative; width: 4cqw; height: 0.35cqw; margin: 0 1cqw; border-radius: 9px; background: linear-gradient(90deg, #8ea6ff, #c58bff); transform-origin: left; transform: scaleX(0); transition: transform 0.5s 0.1s ease; }
 .connector::after { content: ""; position: absolute; right: -0.4cqw; top: 50%; transform: translateY(-50%); border-left: 1.1cqw solid #c58bff; border-top: 0.75cqw solid transparent; border-bottom: 0.75cqw solid transparent; }
 .flow-step.in .connector { transform: scaleX(1); }
-.stage.has-captions .scene { padding-top: 5cqw; padding-bottom: 13cqw; }
+.stage.has-captions .scene { padding-top: 5cqw; padding-bottom: 11cqw; }
 /* Overlays */
-.caption { position: absolute; z-index: 3; left: 10%; right: 10%; bottom: 2.4cqw; padding: 0.8cqw 1.4cqw; border-radius: 1cqw; background: rgba(4, 6, 20, 0.82); font-size: 1.85cqw; line-height: 1.4; text-align: center; color: #fff; }
-.stage-play { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.4cqw; color: #fff; background: radial-gradient(circle at 50% 50%, rgba(8, 10, 30, 0.25), rgba(8, 10, 30, 0.7)); }
-.stage-play span { width: 10cqw; height: 10cqw; min-width: 56px; min-height: 56px; border-radius: 50%; display: grid; place-items: center; font-size: 3.4cqw; background: linear-gradient(135deg, #5b77ff, #9b5cff); box-shadow: 0 1cqw 4cqw rgba(91, 119, 255, 0.55); transition: transform 0.2s ease; padding-left: 0.4cqw; }
-.stage:hover .stage-play span { transform: scale(1.06); }
-.stage-play small { font-size: max(12px, 1.8cqw); letter-spacing: 0.04em; opacity: 0.9; }
+.caption { position: absolute; z-index: 3; left: 50%; bottom: 2.6cqw; transform: translateX(-50%); width: max-content; max-width: 76%; padding: 0.7cqw 1.5cqw; border-radius: 0.9cqw; background: rgba(4, 6, 20, 0.72); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 0.6cqw 2.4cqw rgba(0, 0, 0, 0.35); font-size: 1.9cqw; font-weight: 500; line-height: 1.42; text-align: center; color: #fff; text-wrap: balance; animation: captionIn 0.28s ease both; }
+@keyframes captionIn { from { opacity: 0; transform: translate(-50%, 0.5cqw); } }
+.stage-brand { position: absolute; z-index: 2; left: 3.4cqw; bottom: 2.6cqw; font-size: 1.45cqw; font-weight: 800; letter-spacing: 0.02em; color: rgba(255, 255, 255, 0.42); pointer-events: none; }
+.stage-brand::before { content: ""; display: inline-block; width: 0.75cqw; height: 0.75cqw; margin-right: 0.6cqw; border-radius: 50%; background: linear-gradient(135deg, #8ea6ff, #c58bff); opacity: 0.8; }
+.stage-play { position: absolute; inset: 0; z-index: 4; display: flex; align-items: flex-end; justify-content: flex-start; gap: 1.6cqw; padding: 0 4cqw 3.6cqw; color: #fff; background: linear-gradient(180deg, transparent 52%, rgba(6, 8, 26, 0.55) 78%, rgba(6, 8, 26, 0.85)); }
+.stage-play.is-ended { align-items: center; justify-content: center; flex-direction: column; text-align: center; padding: 0; background: rgba(6, 8, 26, 0.72); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.stage-play-btn { flex-shrink: 0; width: 7.2cqw; height: 7.2cqw; min-width: 44px; min-height: 44px; border-radius: 50%; display: grid; place-items: center; font-size: 2.6cqw; background: linear-gradient(135deg, #5b77ff, #9b5cff); box-shadow: 0 0.8cqw 3.2cqw rgba(91, 119, 255, 0.5), 0 0 0 0.5cqw rgba(140, 160, 255, 0.16); transition: transform 0.2s ease, box-shadow 0.2s ease; padding-left: 0.3cqw; }
+.stage-play.is-ended .stage-play-btn { padding-left: 0; }
+.stage-play-text { display: flex; flex-direction: column; gap: 0.3cqw; }
+.stage-play-text strong { font-size: max(14px, 2.4cqw); font-weight: 750; letter-spacing: -0.01em; }
+.stage:hover .stage-play-btn { transform: scale(1.07); box-shadow: 0 0.8cqw 3.6cqw rgba(91, 119, 255, 0.65), 0 0 0 0.8cqw rgba(140, 160, 255, 0.18); }
+.stage-play small { font-size: max(12px, 1.6cqw); letter-spacing: 0.03em; color: #c9d2ff; font-variant-numeric: tabular-nums; }
 .stage-wait { position: absolute; z-index: 4; left: 50%; bottom: 4cqw; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px 14px; border-radius: 99px; background: rgba(4, 6, 20, 0.82); font-size: 13px; color: #dfe4ff; white-space: nowrap; }
 /* Controls, YouTube-style */
 .controls { position: relative; background: linear-gradient(180deg, #0c1030, #080b22); padding: 4px 10px 8px; color: #e6e9ff; }
@@ -328,9 +337,8 @@ details.extra p { margin: 8px 0 0; }
 .board-svg { flex: 1; min-height: 0; width: 100%; overflow: visible; }
 .board-hand { font-family: "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Neue", "Inter", system-ui, sans-serif; font-weight: 600; }
 .board-formula { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Cambria, Georgia, serif; font-weight: 600; letter-spacing: 0.01em; }
-.board-pen { transition: cx 0.08s linear, cy 0.08s linear; }
 
-@media (prefers-reduced-motion: reduce) { .reveal, .scene, .orb, .word, .connector, .scene-heading::after { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .reveal, .scene, .orb, .word, .connector, .caption, .scene-heading::after { transition: none !important; animation: none !important; } }
 
 /* Curriculum planning pipeline */
 .pipeline { list-style: none; padding: 0; margin: 16px 0; }
