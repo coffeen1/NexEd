@@ -22,7 +22,7 @@ async function view(s: ProviderSettings) {
     chatgpt: {
       allowed: isChatGPTSignInAllowed(),
       connected: Boolean(c?.accessToken && c.refreshToken),
-      email: c?.email ?? null,
+      email: isOpenToPublic() ? null : (c?.email ?? null),
       model: c?.model ?? null,
       connectedAt: c?.connectedAt ?? null,
     },
@@ -40,6 +40,7 @@ export async function GET() {
 const Patch = z.object({ provider: z.enum(["anthropic", "chatgpt"]).optional(), model: z.string().min(1).max(100).optional() });
 
 export async function PATCH(req: Request) {
+  if (isOpenToPublic()) return Response.json({ error: "Settings can't be changed on the public demo." }, { status: 403 });
   const parsed = Patch.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "Invalid request" }, { status: 400 });
   const { provider, model } = parsed.data;

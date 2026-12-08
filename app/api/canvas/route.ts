@@ -1,3 +1,4 @@
+import { isOpenToPublic } from "@/src/platform/access-gate";
 import { z } from "zod";
 import { browserLoginView } from "@/src/class/browser-login";
 import { CanvasClient } from "@/src/class/canvas";
@@ -11,7 +12,7 @@ export async function GET() {
     if (school.status === "connected")
       return Response.json({ connected: true, via: "school", baseUrl: school.baseUrl, userName: school.userName, courseId: school.courseId, blocked: canvasBlockedReason(), demo: isDemoMode() });
     const c = (await providers().settings.get()).canvas;
-    return Response.json({ connected: !!c, via: c ? "token" : null, baseUrl: c?.baseUrl ?? null, userName: c?.userName ?? null, courseId: null, blocked: canvasBlockedReason(), demo: isDemoMode() });
+    return Response.json({ connected: !!c, via: c ? "token" : null, baseUrl: isOpenToPublic() ? null : (c?.baseUrl ?? null), userName: isOpenToPublic() ? null : (c?.userName ?? null), courseId: null, blocked: canvasBlockedReason(), demo: isDemoMode() });
   } catch (e) {
     return errorResponse(e);
   }
@@ -39,6 +40,7 @@ export async function POST(req: Request) {
 
 /** Forget the token. (To revoke it everywhere, delete it in Canvas under Account → Settings.) */
 export async function DELETE() {
+  if (isOpenToPublic()) return Response.json({ error: "Settings can't be changed on the public demo." }, { status: 403 });
   try {
     await providers().settings.update((s) => {
       s.canvas = null;

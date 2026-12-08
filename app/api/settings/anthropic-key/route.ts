@@ -27,6 +27,7 @@ export async function POST(req: Request) {
 
 /** Forget the pasted key. */
 export async function DELETE() {
+  if (isOpenToPublic()) return Response.json({ error: "Settings can't be changed on the public demo." }, { status: 403 });
   try {
     await providers().settings.update((s) => {
       s.anthropic = null;
